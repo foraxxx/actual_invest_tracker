@@ -11,12 +11,13 @@ import 'work_calendar.dart';
 /// [half] — поровну с обеих. [salary] и [advance] — целиком с первой или со
 /// второй выплаты. [auto] — программа сама решает: целиком с той выплаты, где
 /// свободнее, а делит, только если целиком не помещается.
-enum BudgetSource { auto, half, salary, advance }
+enum BudgetSource { auto, half, salary, advance, manual }
 
 BudgetSource budgetSourceFrom(Object? name) => switch (name) {
       'half' => BudgetSource.half,
       'salary' => BudgetSource.salary,
       'advance' => BudgetSource.advance,
+      'manual' => BudgetSource.manual,
       _ => BudgetSource.auto,
     };
 
@@ -129,15 +130,61 @@ class BudgetItem {
   final double amount;
   final BudgetSource source;
 
-  const BudgetItem({required this.amount, this.source = BudgetSource.auto});
+  /// Для ручного плана — точные суммы с первой и второй выплаты.
+  /// Это базовая трата месяца, без переносов и фактических отметок.
+  final Pair? manualSplit;
 
-  Map<String, dynamic> toJson() => {'a': amount, 's': source.name};
+  const BudgetItem({required this.amount, this.source = BudgetSource.auto})
+      : manualSplit = null;
+
+  BudgetItem._manual(double first, double second)
+      : amount = ((first * 100).round() + (second * 100).round()) / 100,
+        source = BudgetSource.manual,
+        manualSplit = List<double>.unmodifiable([first, second]);
+
+  // Целые копейки должны точно представляться и в Dart Web.
+  static const _maxMinor = 9007199254740991;
+
+  static double roundMoney(double value) {
+    final minor = value * 100;
+    if (!value.isFinite || value < 0 || !minor.isFinite || minor > _maxMinor) {
+      throw ArgumentError.value(value, 'value', 'Некорректная сумма');
+    }
+    return (minor + 1e-8).round() / 100;
+  }
+
+  factory BudgetItem.manual(double salary, double advance) {
+    final first = roundMoney(salary);
+    final second = roundMoney(advance);
+    if ((first * 100).round() + (second * 100).round() > _maxMinor) {
+      throw ArgumentError('Некорректная общая сумма');
+    }
+    return BudgetItem._manual(first, second);
+  }
+
+  Map<String, dynamic> toJson() => {
+        'a': amount,
+        's': source.name,
+        if (manualSplit != null) 'p': manualSplit,
+      };
 
   static BudgetItem? fromJson(Object? raw) {
     if (raw is! Map) return null;
-    final a = (raw['a'] as num?)?.toDouble();
-    if (a == null) return null;
-    return BudgetItem(amount: a, source: budgetSourceFrom(raw['s']));
+    final a = raw['a'] is num ? (raw['a'] as num).toDouble() : null;
+    final source = budgetSourceFrom(raw['s']);
+    final pair = raw['p'];
+    if (source == BudgetSource.manual && pair is List && pair.length == 2 &&
+        pair[0] is num && pair[1] is num) {
+      try {
+        return BudgetItem.manual((pair[0] as num).toDouble(), (pair[1] as num).toDouble());
+      } on ArgumentError {
+        // Некорректная пара не должна мешать открыть весь старый месяц.
+      }
+    }
+    if (a == null || !a.isFinite) return null;
+    // Старые записи содержат только общую сумму и режим. Если новая пара
+    // повреждена, не теряем общую сумму и оставляем прежнее авто-поведение.
+    return BudgetItem(amount: a, source: source == BudgetSource.manual ? BudgetSource.auto : source);
   }
 }
 
@@ -252,6 +299,10 @@ class BudgetMonthData {
   /// авто-распределение её не двигает.
   final Map<String, Pair> locked;
 
+  /// Базовая авто-раскладка, сохранённая перед изменением доступных средств.
+  /// Отдельно от отметок: снятие отметки не должно терять этот план.
+  final Map<String, Pair> autoPlan;
+
   const BudgetMonthData({
     required this.year,
     required this.month,
@@ -265,6 +316,7 @@ class BudgetMonthData {
     this.moved = const {},
     this.entries = const [],
     this.locked = const {},
+    this.autoPlan = const {},
   });
 
   String get key => BudgetService.monthKey(year, month);
@@ -280,6 +332,7 @@ class BudgetMonthData {
     Map<String, Pair>? moved,
     List<BudgetEntry>? entries,
     Map<String, Pair>? locked,
+    Map<String, Pair>? autoPlan,
   }) =>
       BudgetMonthData(
         year: year,
@@ -294,6 +347,7 @@ class BudgetMonthData {
         moved: moved ?? this.moved,
         entries: entries ?? this.entries,
         locked: locked ?? this.locked,
+        autoPlan: autoPlan ?? this.autoPlan,
       );
 
   Map<String, dynamic> toJson() => {
@@ -310,6 +364,7 @@ class BudgetMonthData {
         'mv': _pairsToJson(moved),
         'e': [for (final e in entries) e.toJson()],
         if (locked.isNotEmpty) 'k': _pairsToJson(locked),
+        if (autoPlan.isNotEmpty) 'ap': _pairsToJson(autoPlan),
       };
 
   static BudgetMonthData? fromJson(Object? raw) {
@@ -344,6 +399,7 @@ class BudgetMonthData {
       moved: _pairsFromJson(raw['mv']),
       entries: (raw['e'] as List? ?? const []).map(BudgetEntry.fromJson).whereType<BudgetEntry>().toList(),
       locked: _pairsFromJson(raw['k']),
+      autoPlan: _pairsFromJson(raw['ap']),
     );
   }
 }
@@ -359,6 +415,9 @@ class BudgetLine {
   /// Сколько отложить с каждой выплаты (с переносом из прошлого месяца, за
   /// вычетом перенесённого дальше).
   final Pair plan;
+
+  /// Суммы самой траты до применения carryIn/moved. Их редактируют в форме.
+  final Pair basePlan;
   final Pair done;
   final Pair carryIn;
   final Pair moved;
@@ -367,6 +426,7 @@ class BudgetLine {
     required this.category,
     required this.item,
     required this.plan,
+    required this.basePlan,
     required this.done,
     required this.carryIn,
     required this.moved,
@@ -456,6 +516,7 @@ class BudgetService {
 
   static Future<void> init() async {
     _box = await Hive.openBox<String>(boxName);
+    _monthsCache = null;
     await _migrate();
     await checkMonthChange();
   }
@@ -677,6 +738,7 @@ class BudgetService {
       income: [src.income[0], src.income[1]],
       living: src.living,
       items: Map<String, BudgetItem>.from(src.items),
+      autoPlan: const {},
     ));
   }
 
@@ -685,7 +747,7 @@ class BudgetService {
     final src = _load(from.$1, from.$2);
     final dst = _load(to.$1, to.$2);
     if (src == null || dst == null) return;
-    await _save(dst.copyWith(items: Map<String, BudgetItem>.from(src.items)));
+    await _save(dst.copyWith(items: Map<String, BudgetItem>.from(src.items), autoPlan: const {}));
   }
 
   /// Начать месяц с нуля.
@@ -724,12 +786,21 @@ class BudgetService {
     required List<BudgetExtra> extras,
   }) async {
     final d = await _ensure(year, month);
-    await _save(d.copyWith(
+    Pair extraTotals(List<BudgetExtra> list) => [
+      for (int i = 0; i < 2; i++)
+        list.where((e) => e.payout == i).fold(0.0, (sum, e) => sum + e.amount),
+    ];
+    // Снимок именно старого плана, ДО изменения зарплаты/аванса/премии.
+    // Даты и названия поступлений сами по себе раскладку не меняют.
+    final changed = !listEquals(d.income, income) || d.living != living ||
+        !listEquals(extraTotals(d.extras), extraTotals(extras));
+    final before = changed ? _preserveAutoPlan(d) : d;
+    await _save(before.copyWith(
       filled: true,
-      income: income,
+      income: [income[0], income[1]],
       dayOverride: dayOverride,
       living: living,
-      extras: extras,
+      extras: List<BudgetExtra>.of(extras),
     ));
   }
 
@@ -758,7 +829,7 @@ class BudgetService {
         for (final e in d.moved.entries) {
           carry = _addPair(carry, e.key, [-e.value[0], -e.value[1]]);
         }
-        final updated = next.copyWith(carryIn: carry);
+        final updated = _preserveAutoPlan(next).copyWith(carryIn: carry);
         // Пустая запись, где был только перенос, больше не нужна.
         if (!updated.filled && updated.carryIn.isEmpty && updated.entries.isEmpty) {
           _monthsCache = null;
@@ -782,14 +853,44 @@ class BudgetService {
 
   // --- Траты ---
 
-  /// Добавить или заменить трату месяца.
-  static Future<void> setItem(int y, int m, String category, BudgetItem item) async {
+  /// Добавить или заменить трату месяца. Явный выбор «Авто» может
+  /// пересчитать только эту трату, не ранее сохранённые планы других строк.
+  static Future<void> setItem(int y, int m, String category, BudgetItem item, {
+    bool reallocateAuto = false,
+  }) async {
     final d = await _ensure(y, m);
+    await _save(_withItem(d, category, item, reallocateAuto: reallocateAuto));
+  }
+
+  static BudgetMonthData _withItem(BudgetMonthData d, String category, BudgetItem item, {
+    bool reallocateAuto = false,
+  }) {
+    final previous = d.items[category];
     final items = Map<String, BudgetItem>.from(d.items)..[category] = item;
-    // Сменили способ деления — раскладка считается заново.
     final locked = Map<String, Pair>.from(d.locked);
-    if (d.items[category]?.source != item.source) locked.remove(category);
-    await _save(d.copyWith(filled: true, items: items, locked: locked));
+    final autoPlan = Map<String, Pair>.from(d.autoPlan);
+    final changed = previous == null || previous.amount != item.amount ||
+        previous.source != item.source || !listEquals(previous.manualSplit, item.manualSplit);
+    if (changed || reallocateAuto) autoPlan.remove(category);
+    if (item.manualSplit != null) {
+      // Пользователь явно редактирует сам план, но отметки и переносы не
+      // меняются. Если трата была зафиксирована, запоминаем новый план.
+      if ((locked.containsKey(category) || d.entries.any((e) => e.category == category)) &&
+          item.amount > 0.004) {
+        locked[category] = List<double>.of(item.manualSplit!);
+      }
+    } else if (previous?.source != item.source && item.source != BudgetSource.auto) {
+      // Явное назначение выплаты/пополам, как и раньше.
+      locked.remove(category);
+    }
+    return d.copyWith(filled: true, items: items, locked: locked, autoPlan: autoPlan);
+  }
+
+  /// Предпросмотр выбранного пресета для формы без записи данных.
+  static Pair previewItemPlan(int y, int m, String category, BudgetItem item) {
+    final d = _load(y, m) ?? BudgetMonthData(year: y, month: m);
+    final preview = _withItem(d, category, item, reallocateAuto: item.source == BudgetSource.auto);
+    return List<double>.of(_plan(preview)[category] ?? [0.0, 0.0]);
   }
 
   /// Убрать трату из месяца вместе с её отметками.
@@ -800,6 +901,7 @@ class BudgetService {
       items: Map<String, BudgetItem>.from(d.items)..remove(category),
       entries: d.entries.where((e) => e.category != category).toList(),
       locked: Map<String, Pair>.from(d.locked)..remove(category),
+      autoPlan: Map<String, Pair>.from(d.autoPlan)..remove(category),
     ));
   }
 
@@ -822,12 +924,34 @@ class BudgetService {
     return [first, amt - first];
   }
 
+  /// Зафиксировать базовую авто-раскладку, не её отображение после переносов.
+  static BudgetMonthData _preserveAutoPlan(BudgetMonthData d) {
+    final base = _plan(d);
+    return d.copyWith(autoPlan: {
+      for (final e in d.items.entries)
+        if (e.value.source == BudgetSource.auto && base.containsKey(e.key))
+          e.key: List<double>.of(base[e.key]!),
+    });
+  }
+
+  static Pair _autoCell(double amt, Pair free) {
+    final best = free[0] >= free[1] ? 0 : 1;
+    final other = 1 - best;
+    final cell = [0.0, 0.0];
+    if (amt <= free[best] + 0.5 || free[best] <= 0) {
+      cell[best] = amt;
+    } else {
+      final part = _floorPart(free[best], amt);
+      cell[best] = part;
+      cell[other] = amt - part;
+    }
+    return cell;
+  }
+
   /// Раскладка трат месяца по выплатам.
   ///
-  /// Сначала «пополам» и закреплённые за выплатой. Потом «авто» по одной, от
-  /// больших сумм к меньшим: каждая целиком на ту выплату, где сейчас
-  /// свободнее. Если целиком не помещается никуда — берётся сколько свободно,
-  /// остальное со второй выплаты. Трату, которую уже отмечали, не двигаем.
+  /// Сначала ручные, «пополам», закреплённые и сохранённые планы. Потом
+  /// ещё не зафиксированные «авто» по одной, от больших сумм к меньшим.
   static Map<String, Pair> _plan(BudgetMonthData d) {
     final plan = <String, Pair>{};
     final autos = <(String, double)>[];
@@ -835,11 +959,15 @@ class BudgetService {
     for (final e in d.items.entries) {
       final amt = e.value.amount;
       if (amt <= 0.004) continue;
-      final lock = d.locked[e.key];
+      final lock = d.locked[e.key] ??
+          (e.value.source == BudgetSource.auto ? d.autoPlan[e.key] : null);
       Pair? cell;
-      if (lock != null && lock[0] + lock[1] > 0.004) {
+      if (e.value.manualSplit != null) {
+        cell = List<double>.of(e.value.manualSplit!);
+      } else if (lock != null && lock[0] + lock[1] > 0.004) {
         final total = lock[0] + lock[1];
-        final first = (amt - total).abs() < 0.5 ? lock[0] : round100(amt * lock[0] / total, amt);
+        final first = ((amt - total).abs() < 0.5 ? lock[0] : round100(amt * lock[0] / total, amt))
+            .clamp(0.0, amt).toDouble();
         cell = [first, amt - first];
       } else {
         switch (e.value.source) {
@@ -849,6 +977,7 @@ class BudgetService {
             cell = [amt, 0.0];
           case BudgetSource.advance:
             cell = [0.0, amt];
+          case BudgetSource.manual: // Защита от некорректной записи без пары.
           case BudgetSource.auto:
             autos.add((e.key, amt));
         }
@@ -867,16 +996,7 @@ class BudgetService {
     ];
     autos.sort((a, b) => b.$2.compareTo(a.$2));
     for (final (id, amt) in autos) {
-      final best = free[0] >= free[1] ? 0 : 1;
-      final other = 1 - best;
-      final cell = [0.0, 0.0];
-      if (amt <= free[best] + 0.5 || free[best] <= 0) {
-        cell[best] = amt;
-      } else {
-        final part = _floorPart(free[best], amt);
-        cell[best] = part;
-        cell[other] = amt - part;
-      }
+      final cell = _autoCell(amt, free);
       plan[id] = cell;
       free[0] -= cell[0];
       free[1] -= cell[1];
@@ -909,6 +1029,7 @@ class BudgetService {
         category: c,
         item: d.items[id],
         plan: [for (int i = 0; i < 2; i++) math.max(0.0, b[i] + ci[i] - mv[i])],
+        basePlan: List<double>.of(b),
         done: done,
         carryIn: ci,
         moved: mv,
@@ -974,7 +1095,8 @@ class BudgetService {
     return ids;
   }
 
-  /// Новые отметки месяца. Трата без отметок снова раскладывается сама.
+  /// Новые отметки месяца. Снимаем только фиксацию отметки, не ручной
+  /// план и не авто-раскладку, сохранённую при изменении доходов.
   static BudgetMonthData _withEntries(BudgetMonthData d, List<BudgetEntry> entries) {
     final used = entries.map((e) => e.category).toSet();
     return d.copyWith(
@@ -1032,7 +1154,7 @@ class BudgetService {
     // Следующий месяц может быть ещё не заполнен — тогда запись только с
     // переносом, месяц остаётся пустым.
     final next = _load(ny, nm) ?? BudgetMonthData(year: ny, month: nm, filled: false);
-    await _save(next.copyWith(carryIn: _addPair(next.carryIn, category, amount)));
+    await _save(_preserveAutoPlan(next).copyWith(carryIn: _addPair(next.carryIn, category, amount)));
   }
 
   /// Отменить перенос на следующий месяц.
@@ -1044,7 +1166,7 @@ class BudgetService {
     final (ny, nm) = _fromOrd(_ord(y, m) + 1);
     final next = _load(ny, nm);
     if (next != null) {
-      final updated = next.copyWith(carryIn: _addPair(next.carryIn, category, [-amount[0], -amount[1]]));
+      final updated = _preserveAutoPlan(next).copyWith(carryIn: _addPair(next.carryIn, category, [-amount[0], -amount[1]]));
       if (!updated.filled && updated.carryIn.isEmpty && updated.entries.isEmpty) {
         _monthsCache = null;
         await _box.delete('m:${updated.key}');
@@ -1061,6 +1183,26 @@ class BudgetService {
     if (amount < 0.5) return;
     final d = await _ensure(y, m);
     final cur = d.items[category];
+    final base = _plan(d)[category] ?? [0.0, 0.0];
+    if (cur?.manualSplit != null ||
+        (cur?.source == BudgetSource.auto &&
+            (d.autoPlan.containsKey(category) || d.locked.containsKey(category)))) {
+      // При явном добавлении остатка дополняем исходные ячейки, а не
+      // пересчитываем всю сумму (и не теряем ручную пару).
+      final v = view(y, m);
+      final extra = _autoCell(amount, [v.rest(0), v.rest(1)]);
+      final pair = [base[0] + extra[0], base[1] + extra[1]];
+      if (cur!.manualSplit != null) {
+        await _save(_withItem(d, category, BudgetItem.manual(pair[0], pair[1])));
+      } else {
+        final items = Map<String, BudgetItem>.from(d.items)
+          ..[category] = BudgetItem(amount: cur.amount + amount, source: cur.source);
+        final locked = Map<String, Pair>.from(d.locked);
+        if (locked.containsKey(category)) locked[category] = pair;
+        await _save(d.copyWith(items: items, locked: locked, autoPlan: {...d.autoPlan, category: pair}));
+      }
+      return;
+    }
     final items = Map<String, BudgetItem>.from(d.items)
       ..[category] = BudgetItem(amount: (cur?.amount ?? 0) + amount, source: cur?.source ?? BudgetSource.auto);
     await _save(d.copyWith(items: items));

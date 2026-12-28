@@ -2305,89 +2305,41 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final pnlText = '${Fmt.signedMoney(pnlRub)} · ${Fmt.pct(pnlPct)}';
     // Группа выглядит так же, как разделы «Распределение» и «Дивиденды и
     // купоны»: иконка в цветном квадрате, название, итог справа.
-    final row = section == HoldingSection.bond
-        ? CompactHoldingHeader(
-            title: section.title,
-            icon: Container(
-              width: 32,
-              height: 32,
-              decoration: BoxDecoration(
-                color: color.withOpacity(0.15),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Icon(_groupIcon(type), size: 17, color: color),
-            ),
-            subtitle: HiddenAmount.forText(
-              pnlText,
-              fontSize: 11.5,
-              child: Text(pnlText, maxLines: 1, softWrap: false,
-                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppColors.pnl(pnlRub))),
-            ),
-            amount: HiddenAmount.forText(
-              money,
-              active: true,
-              fontSize: 13.5,
-              child: Text(money, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
-            ),
-            trailing: collapsible
-                ? AnimatedRotation(
-                    turns: collapsed ? 0 : 0.5,
-                    duration: const Duration(milliseconds: 200),
-                    child: Icon(Icons.expand_more_rounded, size: 22, color: context.dim),
-                  )
-                : null,
-          )
-        : Row(
-      children: [
-        Container(
-          width: 32,
-          height: 32,
-          decoration: BoxDecoration(
-            color: color.withOpacity(0.15),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Icon(_groupIcon(type), size: 17, color: color),
+    // Одинаковая типографика, отступы и адаптивность всех разделов.
+    final row = CompactHoldingHeader(
+      title: section.title,
+      icon: Container(
+        width: 32,
+        height: 32,
+        decoration: BoxDecoration(
+          color: color.withOpacity(0.15),
+          borderRadius: BorderRadius.circular(10),
         ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                section.title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 1),
-              HiddenAmount.forText(
-                pnlText,
-                fontSize: 11.5,
-                child: Text(
-                  pnlText,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppColors.pnl(pnlRub)),
-                ),
-              ),
-            ],
-          ),
+        child: Icon(_groupIcon(type), size: 17, color: color),
+      ),
+      subtitle: HiddenAmount.forText(
+        pnlText,
+        fontSize: 11.5,
+        child: Text(
+          pnlText,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppColors.pnl(pnlRub)),
         ),
-        const SizedBox(width: 8),
-        HiddenAmount.forText(active: true, 
-          money,
-          fontSize: 13.5,
-          child: Text(money, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
-        ),
-        if (collapsible) ...[
-          const SizedBox(width: 2),
-          AnimatedRotation(
-            turns: collapsed ? 0 : 0.5,
-            duration: const Duration(milliseconds: 200),
-            child: Icon(Icons.expand_more_rounded, size: 22, color: context.dim),
-          ),
-        ],
-      ],
+      ),
+      amount: HiddenAmount.forText(
+        money,
+        active: true,
+        fontSize: 13.5,
+        child: Text(money, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
+      ),
+      trailing: collapsible
+          ? AnimatedRotation(
+              turns: collapsed ? 0 : 0.5,
+              duration: const Duration(milliseconds: 200),
+              child: Icon(Icons.expand_more_rounded, size: 22, color: context.dim),
+            )
+          : null,
     );
 
     return Padding(

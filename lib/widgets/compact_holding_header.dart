@@ -1,8 +1,8 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
-/// Adaptive holding group header. Keeps the unified bond group title,
-/// total and profit readable even in narrow layouts.
+/// Общая шапка всех групп бумаг. На обычной ширине типографика
+/// штатная, без принудительного уменьшения; узкая ширина адаптируется.
 class CompactHoldingHeader extends StatelessWidget {
   final String title;
   final Widget icon;
@@ -30,15 +30,26 @@ class CompactHoldingHeader extends StatelessWidget {
     final arrowWidth = trailing == null ? 0.0 : 24.0;
     return LayoutBuilder(builder: (context, box) {
       final width = box.maxWidth;
-      final texts = Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          SizedBox(height: scaler.scale(15) * 1.2, child: fit(name)),
-          const SizedBox(height: 1),
-          SizedBox(height: scaler.scale(11.5) * 1.2, child: fit(subtitle)),
-        ],
-      );
+      final normal = width >= 260 && scaler.scale(15) <= 19.5;
+      final texts = normal
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                name,
+                const SizedBox(height: 1),
+                subtitle,
+              ],
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(height: scaler.scale(15) * 1.2, child: fit(name)),
+                const SizedBox(height: 1),
+                SizedBox(height: scaler.scale(11.5) * 1.2, child: fit(subtitle)),
+              ],
+            );
       // At normal phone widths the amount has its original font and hugs
       // the arrow. Limit its width only to protect the title on narrow cards.
       // An exceptionally narrow card uses a second amount line instead.

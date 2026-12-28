@@ -29,8 +29,8 @@ void main() {
     const header = CompactHoldingHeader(
       title: title,
       icon: SizedBox(width: 32, height: 32, child: Icon(Icons.receipt_long_rounded)),
-      subtitle: Text(profit),
-      amount: Text(money),
+      subtitle: Text(profit, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+      amount: Text(money, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
       trailing: arrow,
     );
     await tester.pumpWidget(frame(header, width: 300));
@@ -45,6 +45,26 @@ void main() {
     expect(tester.getCenter(find.text(profit)).dy, greaterThan(titleCenter.dy));
     expect(tester.getCenter(find.text(money)).dx, greaterThan(titleCenter.dx));
     expect(tester.getSize(find.byIcon(Icons.expand_more_rounded)).width, 22);
+
+    const stock = CompactHoldingHeader(
+      key: ValueKey('stock-header'),
+      title: 'Акции',
+      icon: SizedBox(width: 32, height: 32, child: Icon(Icons.show_chart_rounded)),
+      subtitle: Text('+4 030 ₽ · +9.7%', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+      amount: Text('45 640 ₽', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
+      trailing: arrow,
+    );
+    for (final width in [302.0, 332.0]) {
+      await tester.pumpWidget(frame(Column(mainAxisSize: MainAxisSize.min, children: [stock, header]), width: width));
+      expect(tester.takeException(), isNull);
+      final shares = tester.widget<Text>(find.text('Акции'));
+      final bonds = tester.widget<Text>(find.text(title));
+      expect(shares.style!.fontSize, 15);
+      expect(bonds.style!.fontSize, shares.style!.fontSize);
+      expect(bonds.style!.fontWeight, shares.style!.fontWeight);
+      expect(tester.getSize(find.text(title)).height, tester.getSize(find.text('Акции')).height);
+      expect(tester.getSize(find.byWidget(header)).height, tester.getSize(find.byWidget(stock)).height);
+    }
     // Extremely compact width and large text use the safe second amount row.
     await tester.pumpWidget(frame(header, width: 150, scale: 1.8));
     expect(tester.takeException(), isNull);

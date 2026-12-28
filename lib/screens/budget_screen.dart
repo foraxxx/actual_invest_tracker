@@ -65,15 +65,157 @@ String _sourceLabel(BudgetSource s, BudgetConfig config) => switch (s) {
       BudgetSource.half => 'Пополам',
       BudgetSource.salary => config.names[0],
       BudgetSource.advance => config.names[1],
+      BudgetSource.manual => 'Вручную',
     };
 
 String _sourceHint(BudgetSource s, BudgetConfig config) => switch (s) {
-      BudgetSource.auto => 'Приложение само выберет выплату, с которой отложить: ту, где после остальных сумм '
-          'остаётся больше денег. Разделит сумму, только если целиком она не помещается.',
+      BudgetSource.auto => 'Приложение выберет выплату, где больше свободных денег. '
+          'Уже распределённые суммы сохранятся при изменении доходов.',
       BudgetSource.half => 'Поровну с обеих выплат.',
       BudgetSource.salary => 'Вся сумма — с выплаты «${config.names[0]}».',
       BudgetSource.advance => 'Вся сумма — с выплаты «${config.names[1]}».',
+      BudgetSource.manual => 'Задайте отдельно сумму с каждой выплаты. Переносы и отметки не изменятся.',
     };
+
+/// Общий черновик формы добавления и редактирования траты. По умолчанию
+/// видны обе ячейки, даже если исходный план был распределён через «Авто».
+class _BudgetAllocationDraft {
+  final BudgetItem? initial;
+  final Pair original;
+  final List<TextEditingController> split;
+  final TextEditingController total;
+  BudgetSource source = BudgetSource.manual;
+  bool _modeChanged = false;
+
+  _BudgetAllocationDraft({this.initial, Pair? base})
+      : original = List<double>.of(base ?? [0.0, 0.0]),
+        split = [
+          for (final value in base ?? [0.0, 0.0])
+            TextEditingController(text: value > 0 ? _plain(value) : ''),
+        ],
+        total = TextEditingController(text: initial != null && initial.amount > 0 ? _plain(initial.amount) : '');
+
+  static double? _amount(String raw) {
+    if (raw.trim().isEmpty) return 0.0;
+    final value = _parse(raw);
+    if (value == null || !value.isFinite || value < 0) return null;
+    try {
+      return BudgetItem.roundMoney(value);
+    } on ArgumentError {
+      return null;
+    }
+  }
+
+  BudgetItem? get manualItem {
+    final a = _amount(split[0].text);
+    final b = _amount(split[1].text);
+    if (a == null || b == null) return null;
+    try {
+      return BudgetItem.manual(a, b);
+    } on ArgumentError {
+      return null;
+    }
+  }
+
+  BudgetItem? item({bool preserveUnchanged = false}) {
+    if (source == BudgetSource.manual) {
+      final result = manualItem;
+      if (result != null && preserveUnchanged && !_modeChanged && initial != null &&
+          (result.manualSplit![0] - original[0]).abs() < 0.005 &&
+          (result.manualSplit![1] - original[1]).abs() < 0.005) {
+        // Просто открыли/сохранили форму — не заменяем прежний режим и
+        // не округляем уже существующие суммы.
+        return initial;
+      }
+      return result;
+    }
+    final amount = _amount(total.text);
+    return amount == null ? null : BudgetItem(amount: amount, source: source);
+  }
+
+  void select(BudgetSource next, Pair Function(BudgetItem) preview) {
+    if (next == source) return;
+    if (source == BudgetSource.manual) {
+      final manual = manualItem;
+      if (manual != null) total.text = manual.amount > 0 ? _plain(manual.amount) : '';
+    } else if (next == BudgetSource.manual) {
+      final current = item();
+      if (current != null) {
+        final pair = preview(current);
+        for (int i = 0; i < 2; i++) {
+          split[i].text = pair[i] > 0 ? _plain(pair[i]) : '';
+        }
+      }
+    }
+    _modeChanged = true;
+    source = next;
+  }
+
+  void dispose() {
+    for (final controller in split) { controller.dispose(); }
+    total.dispose();
+  }
+}
+
+/// Единая раскладка формы для обоих входов. На узкой панели или с крупным
+/// текстом поля идут в столбик, но всегда имеют отдельные подписи.
+List<Widget> _allocationFields(
+  BuildContext ctx, BudgetConfig config, _BudgetAllocationDraft draft, {
+  required String month,
+  required Pair Function(BudgetItem) preview,
+  required VoidCallback refresh,
+}) {
+  final manual = draft.manualItem;
+  return [
+    Text('С какой выплаты откладывать', style: TextStyle(fontSize: 12, color: ctx.dim)),
+    const SizedBox(height: 6),
+    SegmentedToggle<BudgetSource>(
+      values: const [BudgetSource.manual, BudgetSource.auto, BudgetSource.half,
+        BudgetSource.salary, BudgetSource.advance],
+      selected: draft.source,
+      height: 42,
+      labelOf: (s) => _sourceLabel(s, config),
+      onChanged: (s) {
+        draft.select(s, preview);
+        refresh();
+      },
+    ),
+    const SizedBox(height: 10),
+    if (draft.source == BudgetSource.manual) ...[
+      LayoutBuilder(builder: (context, box) {
+        Widget field(int i) => AppTextField(
+          key: ValueKey('budget-split-$i'),
+          controller: draft.split[i],
+          label: '${config.names[i]}, ₽',
+          number: true,
+          onChanged: (_) => refresh(),
+        );
+        if (box.maxWidth < 300 || MediaQuery.textScalerOf(context).scale(13) > 17) {
+          return Column(children: [field(0), const SizedBox(height: 8), field(1)]);
+        }
+        return Row(children: [
+          Expanded(child: field(0)),
+          const SizedBox(width: 8),
+          Expanded(child: field(1)),
+        ]);
+      }),
+      const SizedBox(height: 6),
+      if (manual != null)
+        Text('Итого: ${Fmt.money(manual.amount, decimals: manual.amount == manual.amount.roundToDouble() ? 0 : 2)}',
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+    ] else
+      AppTextField(
+        key: const ValueKey('budget-total'),
+        controller: draft.total,
+        label: 'Сумма в $month, ₽',
+        number: true,
+        onChanged: (_) => refresh(),
+      ),
+    const SizedBox(height: 5),
+    Text(_sourceHint(draft.source, config),
+        style: TextStyle(fontSize: 11, color: ctx.dim, height: 1.35)),
+  ];
+}
 
 /// Вкладка «Бюджет»: сколько отложить с зарплаты и аванса.
 class BudgetScreen extends StatefulWidget {
@@ -1064,10 +1206,10 @@ class _BudgetScreenState extends State<BudgetScreen> {
     final next = _shift(y, m, 1);
     final nextName = _monthsNom[next.$2 - 1];
     final initial = BudgetService.view(y, m).lineFor(id);
-    final initialAmount = initial?.item?.amount ?? 0;
-    final amountCtrl = TextEditingController(text: initialAmount > 0 ? _plain(initialAmount) : '');
-    var source = initial?.source ?? BudgetSource.auto;
+    final draft = _BudgetAllocationDraft(initial: initial?.item, base: initial?.basePlan);
+    String? error;
 
+    try {
     await showAppSheet(
       context: context,
       builder: (ctx) => ValueListenableBuilder<int>(
@@ -1152,26 +1294,30 @@ class _BudgetScreenState extends State<BudgetScreen> {
 
             children.addAll([
               const SizedBox(height: 16),
-              AppTextField(controller: amountCtrl, label: 'Сумма в ${_monthsPrep[m - 1]}, ₽', number: true),
-              const SizedBox(height: 12),
-              Text('С какой выплаты откладывать', style: TextStyle(fontSize: 12, color: ctx.dim)),
-              const SizedBox(height: 6),
-              SegmentedToggle<BudgetSource>(
-                values: BudgetSource.values,
-                selected: source,
-                height: 42,
-                labelOf: (s) => _sourceLabel(s, v.config),
-                onChanged: (s) => setSheet(() => source = s),
+              if (l.carryTotal > 0.5 || l.movedTotal > 0.5) ...[
+                Text('План месяца без переносов', style: TextStyle(fontSize: 12, color: ctx.dim)),
+                const SizedBox(height: 8),
+              ],
+              ..._allocationFields(ctx, v.config, draft,
+                month: _monthsPrep[m - 1],
+                preview: (item) => BudgetService.previewItemPlan(y, m, id, item),
+                refresh: () => setSheet(() => error = null),
               ),
-              const SizedBox(height: 4),
-              Text(_sourceHint(source, v.config), style: TextStyle(fontSize: 11, color: ctx.dim, height: 1.35)),
+              if (error != null) ...[
+                const SizedBox(height: 8),
+                Text(error!, style: const TextStyle(fontSize: 12, color: AppColors.negative)),
+              ],
               const SizedBox(height: 14),
               GradientButton(
                 label: 'Сохранить',
                 icon: Icons.check_rounded,
                 onPressed: () async {
-                  final a = math.max(0.0, _parse(amountCtrl.text) ?? 0);
-                  await BudgetService.setItem(y, m, id, BudgetItem(amount: a, source: source));
+                  final item = draft.item(preserveUnchanged: true);
+                  if (item == null) {
+                    setSheet(() => error = 'Введите неотрицательные суммы');
+                    return;
+                  }
+                  await BudgetService.setItem(y, m, id, item, reallocateAuto: draft.source == BudgetSource.auto);
                   if (ctx.mounted) Navigator.pop(ctx);
                 },
               ),
@@ -1198,6 +1344,11 @@ class _BudgetScreenState extends State<BudgetScreen> {
         ),
       ),
     );
+    } finally {
+      // Bottom sheets animate out after Navigator.pop; defer controller
+      // disposal until that route has finished its exit animation.
+      Future<void>.delayed(const Duration(milliseconds: 350), draft.dispose);
+    }
   }
 
   Widget _menuNote(String text, String? action, VoidCallback? onAction) {
@@ -1224,9 +1375,9 @@ class _BudgetScreenState extends State<BudgetScreen> {
   /// месяце, поэтому в списке только категории, которых в месяце ещё нет.
   Future<void> _itemSheet(BudgetMonthView v) async {
     String? selected;
-    final ctrl = TextEditingController();
-    var source = BudgetSource.auto;
+    final draft = _BudgetAllocationDraft();
     String? error;
+    try {
     await showAppSheet(
       context: context,
       builder: (ctx) => ValueListenableBuilder<int>(
@@ -1242,7 +1393,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
                 children: [
                   SheetHeader(
                     title: 'Что отложить в $_monthIn',
-                    subtitle: 'Выберите категорию, сумму и с какой выплаты откладывать',
+                    subtitle: 'Выберите категорию и суммы с обеих выплат',
                     trailing: IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(ctx)),
                   ),
                   const SizedBox(height: 14),
@@ -1280,26 +1431,11 @@ class _BudgetScreenState extends State<BudgetScreen> {
                     ),
                   ],
                   const SizedBox(height: 12),
-                  AppTextField(
-                    controller: ctrl,
-                    label: 'Сумма в $_monthIn, ₽',
-                    number: true,
-                    onChanged: (_) {
-                      if (error != null) setSheet(() => error = null);
-                    },
+                  ..._allocationFields(ctx, v.config, draft,
+                    month: _monthIn,
+                    preview: (item) => BudgetService.previewItemPlan(_y, _m, selected ?? '__draft__', item),
+                    refresh: () => setSheet(() => error = null),
                   ),
-                  const SizedBox(height: 12),
-                  Text('С какой выплаты откладывать', style: TextStyle(fontSize: 12, color: ctx.dim)),
-                  const SizedBox(height: 6),
-                  SegmentedToggle<BudgetSource>(
-                    values: BudgetSource.values,
-                    selected: source,
-                    height: 42,
-                    labelOf: (s) => _sourceLabel(s, v.config),
-                    onChanged: (s) => setSheet(() => source = s),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(_sourceHint(source, v.config), style: TextStyle(fontSize: 11, color: ctx.dim, height: 1.35)),
                   if (error != null) ...[
                     const SizedBox(height: 8),
                     Text(error!, style: const TextStyle(fontSize: 12, color: AppColors.negative)),
@@ -1314,12 +1450,12 @@ class _BudgetScreenState extends State<BudgetScreen> {
                         setSheet(() => error = 'Выберите категорию');
                         return;
                       }
-                      final a = _parse(ctrl.text);
-                      if (a == null || a <= 0) {
-                        setSheet(() => error = 'Укажите сумму');
+                      final item = draft.item();
+                      if (item == null || item.amount <= 0) {
+                        setSheet(() => error = 'Укажите положительную сумму хотя бы одной выплаты');
                         return;
                       }
-                      await BudgetService.setItem(_y, _m, id, BudgetItem(amount: a, source: source));
+                      await BudgetService.setItem(_y, _m, id, item, reallocateAuto: draft.source == BudgetSource.auto);
                       if (ctx.mounted) Navigator.pop(ctx);
                     },
                   ),
@@ -1330,6 +1466,9 @@ class _BudgetScreenState extends State<BudgetScreen> {
         ),
       ),
     );
+    } finally {
+      Future<void>.delayed(const Duration(milliseconds: 350), draft.dispose);
+    }
   }
 
   Future<void> _otherAmount(BudgetMonthView v, BudgetLine l) async {
