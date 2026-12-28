@@ -70,11 +70,13 @@ class MoexSyncService with WidgetsBindingObserver {
   void _restartTimer() {
     _timer?.cancel();
     if (!OnlineSettingsService.enabled) return;
-    final delay = MoexTradingScheduleService.nextAutomaticDelay(
+    final marketDelay = MoexTradingScheduleService.nextAutomaticDelay(
       OnlineSettingsService.intervalSeconds,
     );
-    // Вне торгов таймер спит до финального обновления либо следующего
-    // открытия, вместо пробуждения телефона каждые несколько секунд.
+    final fxDelay = CurrencyService.nextOfficialRefreshDelay();
+    // Даже ночью/в выходные официальная расчётная дата сменяется в полночь
+    // МСК. ЦБ обновляется независимо от расписания фондовых торгов.
+    final delay = fxDelay < marketDelay ? fxDelay : marketDelay;
     _timer = Timer(delay, () => unawaited(refreshNow()));
   }
 
@@ -122,6 +124,7 @@ class MoexSyncService with WidgetsBindingObserver {
     _allPortfoliosRefresh = completer;
     refreshing.value = true;
     try {
+      await _refreshCalculationRates();
       final tickers = await StorageService.allPortfolioTickers();
       if (tickers.isEmpty) return;
       final quotes = await MoexService.fetchQuotes(tickers: tickers);
@@ -148,6 +151,7 @@ class MoexSyncService with WidgetsBindingObserver {
     final key = ticker.trim().toUpperCase();
     if (key.isEmpty || !OnlineSettingsService.enabled) return null;
     try {
+      await _refreshCalculationRates();
       final quotes = await MoexService.fetchQuotes(tickers: {key});
       final quote = quotes[key];
       if (quote == null) return null;
@@ -196,33 +200,26 @@ class MoexSyncService with WidgetsBindingObserver {
     _activeRefresh = activeRefresh;
     refreshing.value = true;
     try {
+      // ЦБ запрашивается раньше ISS и вне его торговой сессии, в том числе
+      // при ручном обновлении и возврате из фона.
+      final fxChanged = await _refreshCalculationRates(force: force);
       final tradingNow = MoexTradingScheduleService.isTradingSession();
       final finalRefresh = MoexTradingScheduleService.needsFinalRefresh(
         OnlineSettingsService.lastSyncAt,
       );
-      if (!force && !tradingNow && !finalRefresh) {
+      if (!force && !tradingNow && !finalRefresh && !fxChanged) {
         await _refreshReferenceDataIfNeeded();
         await _refreshSectorData(const {});
         unawaited(DividendHistoryService.refreshPortfolios());
         return;
       }
 
-      // Курсы валют кладём в общую историю сегодняшней датой: валютные
-      // операции пересчитываются по курсу на дату сделки, поэтому онлайн
-      // может обновлять только сегодняшнюю точку. Всё, что раньше, остаётся
-      // значением, введённым вручную.
+      // Биржевые валютные инструменты — только для вкладки «Биржа».
+      // Не записываем их в расчётный/исторический курс ЦБ.
       try {
-        final rates = await MoexService.fetchCurrencyRates();
-        currencyRates.value = rates;
-        for (final e in rates.entries) {
-          // Каждые десять секунд перезаписывать одно и то же значение незачем.
-          if (e.value < CurrencyService.minPlausibleRate) continue;
-          if ((CurrencyService.currentRate(e.key) - e.value).abs() > 0.0001) {
-            await CurrencyService.setRateAt(e.key, DateTime.now(), e.value);
-          }
-        }
+        currencyRates.value = await MoexService.fetchCurrencyRates();
       } catch (_) {
-        // Курсы — не главное: если не приехали, загрузим котировки по сохранённым курсам.
+        // Отдельный отказ ISS не отменяет успешно полученный курс ЦБ.
       }
 
       final loadFullMarket = fullMarket ?? _marketVisible;
@@ -339,6 +336,36 @@ class MoexSyncService with WidgetsBindingObserver {
 
   /// Купоны и дивиденды не зависят от того, открыта ли торговая сессия, но
   /// проверять их с частотой котировок тоже незачем.
+  /// Все входы, которые пересчитывают облигации в рубли, ждут один и тот
+  /// же запрос ЦБ. История нужна в том числе для предыдущего закрытия и
+  /// валютных денежных потоков: она также кэшируется независимо от ISS.
+  Future<bool> _refreshCalculationRates({bool force = false}) async {
+    final before = {for (final c in CurrencyService.trackedCurrencies) c: CurrencyService.currentRate(c)};
+    final ok = await CurrencyService.refreshOfficialRates(force: force);
+    if (ok) {
+      // Не реже текущего дня; для активного портфеля покрываем также даты
+      // его фактических валютных операций, не изменяя сами сделки.
+      var from = DateTime.now().subtract(const Duration(days: 14));
+      try {
+        for (final p in StorageService.purchases) {
+          if (p.date.isBefore(from)) from = p.date;
+        }
+        for (final p in StorageService.incomes) {
+          if (p.date.isBefore(from)) from = p.date;
+        }
+        for (final p in StorageService.deposits) {
+          if (p.date.isBefore(from)) from = p.date;
+        }
+      } catch (_) {}
+      await Future.wait([
+        for (final c in CurrencyService.trackedCurrencies)
+          CurrencyService.officialHistory(c, from: from),
+      ]);
+    }
+    return CurrencyService.trackedCurrencies.any((c) =>
+        (CurrencyService.currentRate(c) - before[c]!).abs() > 0.0000001);
+  }
+
   Future<void> _refreshReferenceDataIfNeeded() async {
     if (!OnlineSettingsService.referenceDataIsStale) return;
     await PayoutForecastService.refresh(force: true);

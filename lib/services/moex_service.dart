@@ -4,7 +4,6 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:http/io_client.dart';
 
 import 'package:http/http.dart' as http;
-import 'package:xml/xml.dart';
 
 import 'currency_service.dart';
 import 'bond_price.dart';
@@ -215,6 +214,15 @@ class MoexException implements Exception {
   String toString() => message;
 }
 
+/// Биржевой индикативный курс, не расчётный официальный курс ЦБ.
+class CurrencyMarketQuote {
+  final String secId;
+  final double rate;
+  final String sourceField;
+  final DateTime? observedAt;
+  const CurrencyMarketQuote(this.secId, this.rate, this.sourceField, this.observedAt);
+}
+
 /// Клиент ISS API Московской биржи (https://iss.moex.com) — публичного и
 /// бесплатного, без ключа и регистрации.
 ///
@@ -327,7 +335,7 @@ class MoexService {
     final unit = code.trim().toUpperCase();
     if (unit == 'RUB' || unit == 'SUR') return 1;
     if (!CurrencyService.trackedCurrencies.contains(unit)) return null;
-    return CurrencyService.rateFor(unit, date: day);
+    return CurrencyService.marketRateFor(unit, date: day);
   }
 
   static BondPrice? priceBond(Map<String, dynamic> sec, double percent, {
@@ -470,122 +478,112 @@ class MoexService {
   }
 
 
-  /// Тикеры валютных пар на бирже: расчёты «завтра» (TOM) — это основной
-  /// торгуемый инструмент, по нему и считают курс.
-  /// Найденные идентификаторы валютных пар: обозначения на бирже менялись
-  /// не раз, поэтому мы их не угадываем, а вычисляем из ответа биржи и
-  /// запоминаем — тем же идентификатором потом грузится история.
+  // Только точные рублёвые пары. USD/RUB снова торгуется с 16.02.2026
+  // как расчётный инструмент с рублёвыми расчётами, без поставки USD.
+  // Встречающийся на странице ISS SECID отличается от SHORTNAME.
+  static const _currencyPairs = <String,List<String>>{
+    'USD': ['USD000UTSTOM', 'USDRUB_TOM', 'USD000000TOD', 'USDRUB_TOD'],
+    'EUR': ['EUR_RUB__TOM', 'EURRUB_TOM', 'EUR_RUB__TOD', 'EURRUB_TOD'],
+    'CNY': ['CNYRUB_TOM', 'CNYRUB_TOD'],
+  };
+
   static final Map<String, String> resolvedCurrencySecIds = {};
-
-  /// Валюты, которых на валютном рынке не нашлось: например, торги парой
-  /// могли быть остановлены. Для них честнее показать курс из настроек и
-  /// сказать об этом, чем молча подставить старое значение.
   static final Set<String> unavailableCurrencies = {};
+  static final Map<String, CurrencyMarketQuote> marketCurrencyQuotes = {};
 
-  /// Текущие курсы валют с валютного рынка Мосбиржи.
-  ///
-  /// Инструмент для каждой валюты ищем прямо в ответе: подходит строка, где
-  /// торгуемая валюта (FACEUNIT) совпадает с нужной, а расчёты идут в рублях.
-  /// Из подходящих берём режим «завтра» (TOM) — основной торгуемый.
-  static Future<Map<String, double>> fetchCurrencyRates() async {
-    final uri = Uri.https(_host, '/iss/engines/currency/markets/selt/boards/CETS/securities.json', {
-      'iss.meta': 'off',
-      'iss.only': 'securities,marketdata',
-      'securities.columns': 'SECID,SHORTNAME,FACEUNIT,CURRENCYID,PREVPRICE',
-      'marketdata.columns': 'SECID,LAST,MARKETPRICE',
-    });
+  static Map<String, dynamic>? _matchingCurrencyRow(List<Map<String,dynamic>> rows,
+      String currency, String id) {
+    for (final row in rows) {
+      if ('${row['SECID']}'.toUpperCase() != id) continue;
+      final face = '${row['FACEUNIT'] ?? ''}'.trim().toUpperCase();
+      final quote = '${row['CURRENCYID'] ?? ''}'.trim().toUpperCase();
+      if (face.isNotEmpty && face != currency) continue;
+      if (quote.isNotEmpty && !const {'RUB','SUR','RUR'}.contains(quote)) continue;
+      return row;
+    }
+    return null;
+  }
 
-    final json = await _getJson(uri);
-    final marketdata = <String, Map<String, dynamic>>{
-      for (final row in _table(json, 'marketdata'))
-        if (row['SECID'] is String) row['SECID'] as String: row,
+  static DateTime? _currencyObservationDate(Map<String,dynamic> md) {
+    final system = DateTime.tryParse('${md['SYSTIME'] ?? ''}');
+    final trade = DateTime.tryParse('${md['TRADEDATE'] ?? ''}');
+    if (trade != null) return trade;
+    // UPDATETIME без даты не выдаём за сегодняшнюю котировку.
+    return system;
+  }
+
+  /// Чистый парсер для регрессий: исключает свопы/кроссы по точным SECID
+  /// и сообщает дату источника, если её вернул ISS.
+  static Map<String, CurrencyMarketQuote> parseCurrencyMarketQuotes(Map<String,dynamic> json) {
+    final rows = _table(json,'securities');
+    final md = <String,Map<String,dynamic>>{
+      for (final r in _table(json,'marketdata')) if (r['SECID'] is String)
+        r['SECID'] as String:r,
     };
-
-    final result = <String, double>{};
-    for (final currency in CurrencyService.trackedCurrencies) {
-      String? bestId;
-      double? bestRate;
-      bool bestIsTom = false;
-
-      for (final sec in _table(json, 'securities')) {
-        final secId = sec['SECID'];
-        if (secId is! String) continue;
-        final upper = secId.toUpperCase();
-
-        // Своп-инструменты (TODTOM, TOMSPT) котируют не курс, а разницу между
-        // расчётами в разные дни — это копейки. Отсекаем сразу: именно на них
-        // отбор ловился и подставлял курс вида 0,08 ₽.
-        if (upper.contains('TODTOM') || upper.contains('TOMSPT') || upper.contains('SPT')) continue;
-
-        final faceUnit = '${sec['FACEUNIT'] ?? ''}'.toUpperCase();
-        final quoted = '${sec['CURRENCYID'] ?? ''}'.toUpperCase();
-        final matchesByFields = faceUnit == currency && (quoted == 'SUR' || quoted == 'RUB' || quoted.isEmpty);
-        final matchesById = !matchesByFields &&
-            upper.startsWith(currency) &&
-            !upper.substring(currency.length).contains(RegExp(r'USD|EUR|CNY'));
-        if (!matchesByFields && !matchesById) continue;
-
-        final md = marketdata[secId] ?? const <String, dynamic>{};
-        final rate = _toDouble(md['LAST']) ?? _toDouble(md['MARKETPRICE']) ?? _toDouble(sec['PREVPRICE']);
-        // Курс любой из этих валют к рублю заведомо больше рубля. Всё, что
-        // меньше, — точно не курс, каким бы правдоподобным ни выглядел
-        // идентификатор.
-        if (rate == null || rate < CurrencyService.minPlausibleRate) continue;
-
-        final isTom = upper.endsWith('TOM') || upper.endsWith('_TOM');
-        if (bestRate == null || (isTom && !bestIsTom)) {
-          bestId = secId;
-          bestRate = rate;
-          bestIsTom = isTom;
+    final result = <String,CurrencyMarketQuote>{};
+    bool valid(double? value) => value != null && value.isFinite &&
+        value >= CurrencyService.minPlausibleRate;
+    for (final e in _currencyPairs.entries) {
+      CurrencyMarketQuote? fallback;
+      for (final id in e.value) {
+        final row = _matchingCurrencyRow(rows,e.key,id);
+        if (row == null) continue;
+        final secId = row['SECID'] as String;
+        final m = md[secId] ?? const <String,dynamic>{};
+        final trades = _toDouble(m['NUMTRADES']);
+        // При явном нуле торгов LAST/MARKETPRICE могут быть старой
+        // расчётной ценой; берём закрытие с датой PREVDATE.
+        if (trades == null || trades > 0) {
+          for (final field in const ['LAST','MARKETPRICE']) {
+            final value = _toDouble(m[field]);
+            if (valid(value)) {
+              result[e.key] = CurrencyMarketQuote(secId,value!,field,_currencyObservationDate(m));
+              break;
+            }
+          }
+        }
+        if (result.containsKey(e.key)) break;
+        final previous = _toDouble(row['PREVPRICE']);
+        if (fallback == null && valid(previous)) {
+          fallback = CurrencyMarketQuote(secId,previous!,'PREVPRICE',
+            DateTime.tryParse('${row['PREVDATE'] ?? ''}'));
         }
       }
-
-      if (bestId != null && bestRate != null) {
-        resolvedCurrencySecIds[currency] = bestId;
-        unavailableCurrencies.remove(currency);
-        result[currency] = bestRate;
-      } else {
-        unavailableCurrencies.add(currency);
-      }
-    }
-
-    // Торги EUR/RUB на Мосбирже могут быть неактивны: PREVPRICE тогда
-    // содержит давно устаревшую цену. Для евро показываем ежедневный
-    // официальный курс Банка России. USD и CNY по-прежнему идут с Мосбиржи.
-    try {
-      final cbrEur = await _fetchCbrDailyRate('EUR');
-      if (cbrEur != null && cbrEur >= CurrencyService.minPlausibleRate) {
-        result['EUR'] = cbrEur;
-        unavailableCurrencies.remove('EUR');
-      }
-    } catch (_) {
-      // Если ЦБ временно недоступен, оставляем последнее полученное
-      // значение, чтобы сбой EUR не мешал обновлять USD и CNY.
+      if (!result.containsKey(e.key) && fallback != null) result[e.key] = fallback;
     }
     return result;
   }
 
-  static Future<double?> _fetchCbrDailyRate(String currency) async {
-    final response = await http
-        .get(Uri.https('www.cbr.ru', '/scripts/XML_daily.asp'))
-        .timeout(const Duration(seconds: 12));
-    if (response.statusCode != 200) return null;
-
-    final document = XmlDocument.parse(response.body);
-    for (final valute in document.findAllElements('Valute')) {
-      final code = valute.getElement('CharCode')?.innerText.trim().toUpperCase();
-      if (code != currency.toUpperCase()) continue;
-      final nominal = double.tryParse(
-            valute.getElement('Nominal')?.innerText.trim().replaceAll(',', '.') ?? '',
-          ) ??
-          1;
-      final value = double.tryParse(
-        valute.getElement('Value')?.innerText.trim().replaceAll(',', '.') ?? '',
-      );
-      if (value == null || nominal <= 0) return null;
-      return value / nominal;
+  /// Биржевые валютные котировки — только для экрана «Биржа».
+  /// Официальный ЦБ загружается другим, независимым запросом.
+  static Future<Map<String, double>> fetchCurrencyRates() async {
+    final uri = Uri.https(_host, '/iss/engines/currency/markets/selt/boards/CETS/securities.json', {
+      'iss.meta': 'off',
+      'iss.only': 'securities,marketdata',
+      'securities.columns': 'SECID,SHORTNAME,FACEUNIT,CURRENCYID,PREVPRICE,PREVDATE',
+      'marketdata.columns': 'SECID,LAST,MARKETPRICE,UPDATETIME,SYSTIME,TRADEDATE,NUMTRADES',
+    });
+    final json = await _getJson(uri);
+    final rows = _table(json,'securities');
+    final parsed = parseCurrencyMarketQuotes(json);
+    resolvedCurrencySecIds.clear();
+    marketCurrencyQuotes
+      ..clear()
+      ..addAll(parsed);
+    unavailableCurrencies.clear();
+    for (final e in _currencyPairs.entries) {
+      // Для графика можно сохранить известный инструмент и когда текущая
+      // цена отсутствует — это не делает его расчётным курсом.
+      for (final id in e.value) {
+        final row = _matchingCurrencyRow(rows,e.key,id);
+        if (row != null) {
+          resolvedCurrencySecIds[e.key] = parsed[e.key]?.secId ?? row['SECID'] as String;
+          break;
+        }
+      }
+      if (!parsed.containsKey(e.key)) unavailableCurrencies.add(e.key);
     }
-    return null;
+    return {for (final e in parsed.entries) e.key:e.value.rate};
   }
 
   /// История закрытий: используется для графиков на вкладке «Биржа».

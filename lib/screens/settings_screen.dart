@@ -509,7 +509,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 delay: const Duration(milliseconds: 60),
                 child: _section(
                   title: 'Курсы валют',
-                  subtitle: 'Загружаются с биржи автоматически',
+                  subtitle: 'Официальные курсы Банка России',
                   icon: Icons.currency_exchange_rounded,
                   child: ValueListenableBuilder<int>(
                     valueListenable: CurrencyService.version,
@@ -517,7 +517,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Text(
-                          'С Мосбиржи. Сделка считается по курсу на её дату.',
+                          'Расчёты портфеля — по курсу ЦБ на нужную дату. Сохранённые курсы отмечены отдельно; ручные исторические отметки остаются.',
                           style: TextStyle(fontSize: 11.5, height: 1.45, color: context.dim),
                         ),
                         const SizedBox(height: 14),
@@ -525,28 +525,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           children: [
                             for (final c in CurrencyService.trackedCurrencies) ...[
                               Expanded(
-                                child: Column(
-                                  children: [
-                                    Text(
-                                      c,
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w700,
-                                        color: context.dim,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      CurrencyService.currentRate(c).toStringAsFixed(2),
-                                      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      '${CurrencyService.historyFor(c).length} отм.',
-                                      style: TextStyle(fontSize: 9.5, color: context.dim),
-                                    ),
-                                  ],
-                                ),
+                                child: Builder(builder: (context) {
+                                  final info = CurrencyService.currentRateInfo(c);
+                                  final dim = info.stale ? AppColors.warning : context.dim;
+                                  return Column(
+                                    children: [
+                                      Text(c, style: TextStyle(fontSize: 11,
+                                          fontWeight: FontWeight.w700, color: context.dim)),
+                                      const SizedBox(height: 4),
+                                      FittedBox(fit: BoxFit.scaleDown, child: Text(
+                                        info.rate.toStringAsFixed(4).replaceAll('.', ','),
+                                        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                                      )),
+                                      const SizedBox(height: 3),
+                                      Text(info.source, textAlign: TextAlign.center,
+                                        style: TextStyle(fontSize: 10, color: dim)),
+                                      if (info.effectiveDate != null)
+                                        Text(Fmt.date(info.effectiveDate!), textAlign: TextAlign.center,
+                                          style: TextStyle(fontSize: 9.5, color: dim)),
+                                      if (info.stale)
+                                        Text('Не обновлён', textAlign: TextAlign.center,
+                                          style: TextStyle(fontSize: 9.5, color: dim)),
+                                    ],
+                                  );
+                                }),
                               ),
                               if (c != CurrencyService.trackedCurrencies.last)
                                 Container(width: 1, height: 40, color: context.hairline),

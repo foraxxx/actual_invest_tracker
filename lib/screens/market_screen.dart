@@ -491,26 +491,50 @@ class _MarketScreenState extends State<MarketScreen> {
           builder: (context, online, __) => AppCard(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 for (final c in visibleCurrencies) ...[
-                  Expanded(
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
+                  Expanded(child: Builder(builder: (context) {
+                    final info = CurrencyService.currentRateInfo(c);
+                    final quote = MoexService.marketCurrencyQuotes[c];
+                    final dim = info.stale ? AppColors.warning : context.dim;
+                    return Column(
                       children: [
-                        Text(
-                          c,
-                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: context.dim),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          (online[c] ?? CurrencyService.currentRate(c)).toStringAsFixed(2),
-                          style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
-                        ),
+                        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                          Text(c, style: TextStyle(fontSize: 11,
+                              fontWeight: FontWeight.w700, color: context.dim)),
+                          const SizedBox(width: 4),
+                          Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: Text(
+                            info.rate.toStringAsFixed(2).replaceAll('.', ','),
+                            style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
+                          ))),
+                        ]),
+                        const SizedBox(height: 3),
+                        Text(info.source, textAlign: TextAlign.center,
+                            style: TextStyle(fontSize: 10, color: dim)),
+                        if (info.effectiveDate != null)
+                          Text(Fmt.date(info.effectiveDate!), textAlign: TextAlign.center,
+                            style: TextStyle(fontSize: 9.5, color: dim)),
+                        if (info.stale)
+                          Text('Не обновлён', textAlign: TextAlign.center,
+                            style: TextStyle(fontSize: 9.5, color: dim)),
+                        // Мосбиржа — отдельный индикативный инструмент. Не
+                        // подменяем им применяемый в портфеле курс ЦБ.
+                        if (quote != null && online.containsKey(c)) ...[
+                          const SizedBox(height: 5),
+                          Text('МБ ${quote.rate.toStringAsFixed(2).replaceAll('.', ',')}',
+                            style: TextStyle(fontSize: 11, color: context.dim)),
+                          Text(quote.observedAt == null
+                            ? 'Дата неизвестна'
+                            : Fmt.date(quote.observedAt!),
+                            textAlign: TextAlign.center,
+                            style: TextStyle(fontSize: 9.5, color: context.dim)),
+                        ],
                       ],
-                    ),
-                  ),
+                    );
+                  })),
                   if (c != visibleCurrencies.last)
-                    Container(width: 1, height: 18, color: context.hairline),
+                    Container(width: 1, height: 45, color: context.hairline),
                 ],
               ],
             ),
@@ -567,7 +591,7 @@ class _MarketScreenState extends State<MarketScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             SectionTitle(
-              title: _chartKey == 'IMOEX' ? 'Индекс МосБиржи' : 'Курс $_chartKey',
+              title: _chartKey == 'IMOEX' ? 'Индекс МосБиржи' : '$_chartKey/RUB · Мосбиржа',
               subtitle: points.length > 1
                   ? '${Fmt.date(points.first.key)} — ${Fmt.date(points.last.key)}'
                   : _range.label,
@@ -579,6 +603,11 @@ class _MarketScreenState extends State<MarketScreen> {
                     )
                   : null,
             ),
+            if (_chartKey == 'USD') ...[
+              Text('Расчётный USD/RUB, без поставки валюты. Не курс ЦБ.',
+                style: TextStyle(fontSize: 11, color: context.dim)),
+              const SizedBox(height: 6),
+            ],
             PillTabs<String>(
               values: const ['IMOEX', 'USD', 'CNY'],
               selected: _chartKey,

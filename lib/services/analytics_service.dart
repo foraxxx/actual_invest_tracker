@@ -10,6 +10,7 @@ import 'cash_service.dart';
 import 'financial_math.dart';
 import 'memo.dart';
 import 'portfolio_history_service.dart';
+import 'position_exposure.dart';
 
 /// Фильтр периода для статистики
 enum PeriodFilter { month1, month3, month6, year1, all }
@@ -97,6 +98,15 @@ class AnalyticsService {
   static double? priceFor(String ticker) {
     if (!OnlineSettingsService.enabled) return null;
     return OnlinePriceService.get(ticker)?.price;
+  }
+
+  /// Держим цену валютной позиции в RUB за единицу, как остальные
+  /// онлайн-цены; не конвертируем её повторно из валюты сделки.
+  static double? _currencyPositionRub(String ticker, AssetType? type, {DateTime? date}) {
+    if (type != AssetType.currency) return null;
+    final code = PositionExposure.resolve(type: AssetType.currency, ticker: ticker).currency;
+    if (!CurrencyService.trackedCurrencies.contains(code)) return null;
+    return CurrencyService.officialMarketRate(code, date: date);
   }
 
   /// Изменение позиции «за сегодня»: от закрытия прошлого торгового дня до
@@ -277,6 +287,7 @@ class AnalyticsService {
     final costBasisRub = <String, double>{}; // в рублях, по курсу на дату каждой сделки — для честного P&L
     final lastPrice = <String, double>{};
     final currencyOf = <String, String>{};
+    final typeOf = <String, AssetType>{};
 
     for (final p in purchases) {
       if (date != null && p.date.isAfter(date)) continue;
@@ -285,6 +296,7 @@ class AnalyticsService {
       costBasis.putIfAbsent(t, () => 0);
       costBasisRub.putIfAbsent(t, () => 0);
       currencyOf[t] = p.currency;
+      typeOf[t] = p.type;
       lastPrice[t] = p.pricePerUnit;
 
       if (p.isSell) {
@@ -317,10 +329,11 @@ class AnalyticsService {
           : ManualPriceService.priceAt(ticker, date);
       // На прошлую дату — цена закрытия биржи того дня, если история уже
       // загружена; иначе, как раньше, цена последней сделки.
-      final onlineRub = date == null ? priceFor(ticker) : null;
-      final displayPx = date == null
-          ? (onlineRub ?? manualPx ?? lastPx)
-          : (manualPx ?? PortfolioHistoryService.priceAt(ticker, date) ?? lastPx);
+      final officialCurrencyRub = _currencyPositionRub(ticker, typeOf[ticker], date: date);
+      final onlineRub = officialCurrencyRub ?? (date == null ? priceFor(ticker) : null);
+      final displayPx = onlineRub ??
+          (date == null ? (manualPx ?? lastPx) :
+              (manualPx ?? PortfolioHistoryService.priceAt(ticker, date) ?? lastPx));
       result[ticker] = HoldingInfo(
         qty: q,
         avgCost: avgCost,
@@ -329,7 +342,7 @@ class AnalyticsService {
         hasManualPrice: manualPx != null,
         currency: cur,
         costBasisRub: costBasisRub[ticker]!,
-        valueRub: onlineRub != null ? q * onlineRub : CurrencyService.toRub(q * displayPx, cur, date: date),
+        valueRub: onlineRub != null ? q * onlineRub : CurrencyService.toRubMarket(q * displayPx, cur, date: date),
       );
     });
     return result;
@@ -714,6 +727,7 @@ class AnalyticsService {
     final costBasisRub = <String, double>{};
     final lastPrice = <String, double>{};
     final currencyOf = <String, String>{};
+    final typeOf = <String, AssetType>{};
     double realizedRub = 0;
 
     for (final p in sorted) {
@@ -721,6 +735,7 @@ class AnalyticsService {
       qty.putIfAbsent(t, () => 0);
       costBasisRub.putIfAbsent(t, () => 0);
       currencyOf[t] = p.currency;
+      typeOf[t] = p.type;
       lastPrice[t] = p.pricePerUnit;
 
       if (p.isSell) {
@@ -750,8 +765,8 @@ class AnalyticsService {
       final cur = currencyOf[ticker] ?? 'RUB';
       final lastPx = lastPrice[ticker] ?? 0;
       final manualPx = ManualPriceService.get(ticker);
-      final onlineRub = priceFor(ticker);
-      final v = onlineRub != null ? q * onlineRub : CurrencyService.toRub(q * (manualPx ?? lastPx), cur);
+      final onlineRub = _currencyPositionRub(ticker, typeOf[ticker]) ?? priceFor(ticker);
+      final v = onlineRub != null ? q * onlineRub : CurrencyService.toRubMarket(q * (manualPx ?? lastPx), cur);
       valueRub += v;
       unrealizedRub += v - costBasisRub[ticker]!;
     });

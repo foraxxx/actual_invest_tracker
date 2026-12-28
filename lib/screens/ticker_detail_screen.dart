@@ -84,7 +84,7 @@ class _TickerDetailScreenState extends State<TickerDetailScreen> {
     final quote = MoexSyncService.marketSnapshot.value[widget.ticker.toUpperCase()];
     final face = quote?.faceValue;
     return quote?.isBond == true && face != null && face > 0
-        ? points.map((e) => MapEntry(e.key, CurrencyService.toRub(e.value * face / 100, quote!.faceUnit, date: e.key))).toList()
+        ? points.map((e) => MapEntry(e.key, CurrencyService.toRubMarket(e.value * face / 100, quote!.faceUnit, date: e.key))).toList()
         : points;
   }
 

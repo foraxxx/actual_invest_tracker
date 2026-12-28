@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:hive_flutter/hive_flutter.dart';
 
 import 'moex_service.dart';
+import 'currency_service.dart';
 
 /// Дневные цены бумаг с биржи, сохранённые на телефоне.
 ///
@@ -81,12 +82,13 @@ class PriceHistoryCache {
         (since) => MoexService.fetchSecurityHistory(ticker, from: since, market: market, board: board),
       );
 
-  /// История курса валюты к рублю с биржи — по тем же правилам.
+  /// Расчётная история валюты теперь только из отдельного кэша ЦБ.
+  /// Старые FX:* записи ISS не удаляем, но больше не используем в оценке.
   static Future<List<MapEntry<DateTime, double>>> currency(String code, {required DateTime from}) =>
-      _cached('FX:$code', from, (since) => MoexService.fetchCurrencyHistory(code, from: since));
+      CurrencyService.officialHistory(code, from: from);
 
-  /// Сохранённая история курса без обращения к бирже.
-  static List<MapEntry<DateTime, double>> cachedCurrency(String code) => _read('FX:$code')?.points ?? const [];
+  static List<MapEntry<DateTime, double>> cachedCurrency(String code) =>
+      CurrencyService.cachedOfficialHistory(code);
 
   static Future<List<MapEntry<DateTime, double>>> _cached(
     String key,

@@ -496,6 +496,7 @@ class BackupService {
           currency,
           DateTime.parse(map['date']),
           (map['rate'] as num).toDouble(),
+          source: map['source'] is String ? map['source'] as String : null,
         );
       }
     }

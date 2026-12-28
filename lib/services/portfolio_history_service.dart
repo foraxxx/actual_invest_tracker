@@ -75,8 +75,8 @@ class PortfolioHistoryService {
           }
           final inFace = p.value / 100 * faceAt;
           if (faceCurrency == tradeCurrency) return MapEntry(p.key, inFace);
-          final rub = CurrencyService.toRub(inFace, faceCurrency, date: p.key);
-          final perTrade = tradeCurrency == 'RUB' ? 1.0 : CurrencyService.toRub(1, tradeCurrency, date: p.key);
+          final rub = CurrencyService.toRubMarket(inFace, faceCurrency, date: p.key);
+          final perTrade = tradeCurrency == 'RUB' ? 1.0 : CurrencyService.toRubMarket(1, tradeCurrency, date: p.key);
           return MapEntry(p.key, perTrade <= 0 ? rub : rub / perTrade);
         }(),
     ];
@@ -115,7 +115,7 @@ class PortfolioHistoryService {
     return null;
   }
 
-  /// Подгружает с биржи курсы валют, которые встречаются в портфеле, и
+  /// Подгружает официальные курсы ЦБ, которые встречаются в портфеле, и
   /// отдаёт их пересчёту в рубли: прошлые суммы считаются по курсу своей даты.
   static Future<Map<String, List<MapEntry<DateTime, double>>>> _loadCurrencies(
     List<Purchase> trades,
@@ -137,20 +137,9 @@ class PortfolioHistoryService {
     final result = <String, List<MapEntry<DateTime, double>>>{};
     for (final c in codes) {
       final points = await PriceHistoryCache.currency(c, from: from);
-      if (points.isNotEmpty) {
-        result[c] = points;
-        CurrencyService.setMarketHistory(c, points);
-      }
+      if (points.isNotEmpty) result[c] = points;
     }
     return result;
-  }
-
-  /// Курсы с биржи из памяти телефона — сразу при запуске, ещё до сети.
-  static void loadCachedCurrencies() {
-    for (final c in CurrencyService.trackedCurrencies) {
-      final points = PriceHistoryCache.cachedCurrency(c);
-      if (points.isNotEmpty) CurrencyService.setMarketHistory(c, points);
-    }
   }
 
   /// Чей график сейчас в [timeline] и для какого портфеля идёт загрузка.
@@ -300,7 +289,11 @@ class PortfolioHistoryService {
         if (quantity <= 1e-9) continue;
         final price = historyPrice ?? lastTradePrice;
         if (price == null) continue;
-        totals[di] += CurrencyService.toRub(quantity * price, currency, date: date);
+        // Для валютной позиции история ЦБ уже в рублях за единицу;
+        // цену фактической сделки при отсутствии истории конвертируем отдельно.
+        totals[di] += typeByTicker[ticker] == AssetType.currency && historyPrice != null
+            ? quantity * price
+            : CurrencyService.toRubMarket(quantity * price, currency, date: date);
       }
     }
 
