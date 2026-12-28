@@ -17,14 +17,14 @@ Widget frame(Widget child, {required double width, double scale = 1}) =>
 void main() {
   test('portfolio group labels are names without security counts', () {
     expect(HoldingSection.values.map((section) => section.title).toList(),
-      ['Акции', 'Облигации', 'Валютные облигации', 'Фонды', 'Валюта', 'Прочее']);
+      ['Акции', 'Облигации', 'Фонды', 'Валюта', 'Прочее']);
   });
 
-  testWidgets('foreign bond group keeps full title in one line and profit below',
+  testWidgets('unified bond group keeps full title in one line and profit below',
       (tester) async {
-    const title = 'Валютные облигации';
-    const profit = '+2 345 ₽ · +3.7%';
-    const money = '64 613 ₽';
+    const title = 'Облигации';
+    const profit = '+6 139 ₽ · +5.4%';
+    const money = '119 394 ₽';
     const arrow = Icon(Icons.expand_more_rounded, size: 22);
     const header = CompactHoldingHeader(
       title: title,
@@ -35,7 +35,8 @@ void main() {
     );
     await tester.pumpWidget(frame(header, width: 300));
     expect(tester.takeException(), isNull);
-    expect(find.text('Валютные облигации · 1'), findsNothing);
+    expect(find.text('Облигации · 3'), findsNothing);
+    expect(find.text('Валютные облигации'), findsNothing);
     final text = tester.widget<Text>(find.text(title));
     expect(text.maxLines, 1);
     expect(text.softWrap, isFalse);

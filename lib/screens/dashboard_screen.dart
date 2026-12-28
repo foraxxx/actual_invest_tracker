@@ -571,7 +571,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ));
     }
     // Бумаги идут группами: сначала акции, потом облигации, потом фонды и
-    // прочее. Внутри группы — по стоимости, как и раньше. Доля у бумаги
+    // прочее. Для облигаций — подразделы по валюте номинала.
+    // Внутри каждого подраздела — по стоимости, как и раньше. Доля у бумаги
     // по-прежнему считается от всего портфеля.
     final grouping = AppearanceService.holdingsGrouping;
     final collapsed = grouping == HoldingsGrouping.collapsible
@@ -600,14 +601,34 @@ class _DashboardScreenState extends State<DashboardScreen> {
       children.add(!anchorPlaced ? TourSpot(id: 'holdings', child: header) : header);
       anchorPlaced = true;
       if (isCollapsed) continue;
-      for (final e in group) {
-        children.add(Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: FadeSlideIn.staggered(
-            index: tileIndex++,
-            child: _holdingTile(context, e.key, e.value, section.type, total <= 0 ? 0 : e.value.valueRub / total),
-          ),
-        ));
+      // Все облигации уже объединены в одном заголовке. Подписи лишь
+      // разделяют существующие строки, не меняя их расчёты и действия.
+      final subgroups = section == HoldingSection.bond
+          ? PositionExposure.bondGroups(group, exposure)
+          : {'': group};
+      for (final subgroup in subgroups.entries) {
+        if (subgroup.key.isNotEmpty) {
+          children.add(Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 7),
+            child: Text(
+              PositionExposure.bondCurrencyTitle(subgroup.key),
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: Color.lerp(context.dim, Theme.of(context).colorScheme.onSurface, 0.35),
+              ),
+            ),
+          ));
+        }
+        for (final e in subgroup.value) {
+          children.add(Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: FadeSlideIn.staggered(
+              index: tileIndex++,
+              child: _holdingTile(context, e.key, e.value, section.type, total <= 0 ? 0 : e.value.valueRub / total),
+            ),
+          ));
+        }
       }
     }
 
@@ -2266,7 +2287,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         AssetType.other => AppColors.neutral,
       };
 
-  /// Заголовок группы: тип, число бумаг, сумма и доля в портфеле. В режиме
+  /// Заголовок группы: тип, результат и общая стоимость. В режиме
   /// сворачивания это карточка со стрелкой, нажатие по ней прячет бумаги.
   Widget _groupHeader(
     BuildContext context, {
@@ -2284,7 +2305,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final pnlText = '${Fmt.signedMoney(pnlRub)} · ${Fmt.pct(pnlPct)}';
     // Группа выглядит так же, как разделы «Распределение» и «Дивиденды и
     // купоны»: иконка в цветном квадрате, название, итог справа.
-    final row = section == HoldingSection.foreignBond
+    final row = section == HoldingSection.bond
         ? CompactHoldingHeader(
             title: section.title,
             icon: Container(

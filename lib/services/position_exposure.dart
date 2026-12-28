@@ -5,7 +5,6 @@ import '../models/purchase.dart';
 enum HoldingSection {
   stock(AssetType.stock, 'Акции'),
   bond(AssetType.bond, 'Облигации'),
-  foreignBond(AssetType.bond, 'Валютные облигации'),
   etf(AssetType.etf, 'Фонды'),
   currency(AssetType.currency, 'Валюта'),
   other(AssetType.other, 'Прочее');
@@ -53,10 +52,7 @@ class PositionExposure {
   }) {
     if (type == AssetType.bond) {
       final face = code(faceUnit) ?? code(cachedFaceUnit);
-      return PositionExposure._(
-        face != null && face != 'RUB' ? HoldingSection.foreignBond : HoldingSection.bond,
-        face,
-      );
+      return PositionExposure._(HoldingSection.bond, face);
     }
     if (type == AssetType.currency) {
       return PositionExposure._(HoldingSection.currency, _baseCurrency(ticker));
@@ -65,6 +61,39 @@ class PositionExposure {
     final section = HoldingSection.values.firstWhere((s) => s.type == type);
     return PositionExposure._(section, quoted ?? code(tradeCurrency));
   }
+
+  /// Подразделы единой группы облигаций по валюте номинала.
+  /// На входе только облигации, уже отсортированные по стоимости.
+  /// Их порядок внутри валюты сохраняется, и ни одна позиция не теряется.
+  static Map<String, List<MapEntry<String, T>>> bondGroups<T>(
+    Iterable<MapEntry<String, T>> bonds,
+    Map<String, PositionExposure> exposure,
+  ) {
+    final groups = <String, List<MapEntry<String, T>>>{};
+    for (final bond in bonds) {
+      final face = code(exposure[bond.key]?.currency) ?? unknown;
+      (groups[face] ??= []).add(bond);
+    }
+    const primary = ['RUB', 'USD', 'CNY'];
+    final extra = groups.keys
+        .where((key) => !primary.contains(key) && key != unknown)
+        .toList()
+      ..sort();
+    return {
+      for (final key in [...primary, ...extra, unknown])
+        if (groups.containsKey(key)) key: groups[key]!,
+    };
+  }
+
+  /// Неизвестный номинал не считаем ни рублёвым, ни иностранным.
+  static String bondCurrencyTitle(String currency) => switch (currency) {
+        'RUB' => 'В рублях:',
+        'USD' => 'В долларах:',
+        'CNY' => 'В юанях:',
+        'EUR' => 'В евро:',
+        PositionExposure.unknown => 'Валюта номинала не определена:',
+        _ => 'В валюте $currency:',
+      };
 
   /// Значения уже в рублях: повторное применение валютного курса задвоит оценку.
   static Map<String, double> totals(

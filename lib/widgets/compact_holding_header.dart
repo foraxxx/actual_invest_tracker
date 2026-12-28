@@ -1,8 +1,8 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
-/// The long foreign-bond group title has its own adaptive presentation.
-/// Normal holding groups keep their existing layout.
+/// Adaptive holding group header. Keeps the unified bond group title,
+/// total and profit readable even in narrow layouts.
 class CompactHoldingHeader extends StatelessWidget {
   final String title;
   final Widget icon;

@@ -14,17 +14,49 @@ void main() {
   test('section and currency follow the face, not the transaction or settlement', () {
     for (final fx in ['USD', 'CNY']) {
       final result = bond(fx);
-      expect(result.section, HoldingSection.foreignBond);
+      expect(result.section, HoldingSection.bond);
       expect(result.section.type, AssetType.bond);
       expect(result.currency, fx);
     }
     expect(bond('SUR', trade: 'USD').currency, 'RUB');
     expect(bond('SUR', trade: 'USD').section.name, 'bond');
-    expect(bond('USD').section.name, isNot(bond('RUB').section.name));
+    expect(bond('USD').section.name, bond('RUB').section.name);
     expect(bond(null, trade: 'USD').section, HoldingSection.bond);
     expect(bond(null, trade: 'USD').currency, PositionExposure.unknown);
     expect(bond('', cached: 'cny').currency, 'CNY');
     expect(bond('USD', cached: 'CNY').currency, 'USD');
+  });
+
+  test('one bond section groups nonempty nominal currencies without losing positions or value', () {
+    // Input order is the existing descending market value order.
+    final values = <String, double>{
+      'usd1': 68510, 'rub1': 27664, 'cny': 23220, 'usd2': 5000,
+      'eur': 4000, 'gbp': 3000, 'rub2': 2000, 'unknown': 500, 'missing': 100,
+    };
+    final exposure = {
+      'usd1': bond('USD'), 'rub1': bond('RUB'), 'cny': bond('CNY'),
+      'usd2': bond('USD'), 'eur': bond('EUR'), 'gbp': bond('GBP'),
+      'rub2': bond('SUR', trade: 'CNY'), 'unknown': bond(null, trade: 'USD'),
+    };
+    expect(exposure.values.every((p) => p.section == HoldingSection.bond), isTrue);
+    final grouped = PositionExposure.bondGroups(values.entries, exposure);
+    expect(grouped.keys.toList(), ['RUB', 'USD', 'CNY', 'EUR', 'GBP', PositionExposure.unknown]);
+    expect(grouped['RUB']!.map((e) => e.key), ['rub1', 'rub2']);
+    expect(grouped['USD']!.map((e) => e.key), ['usd1', 'usd2']);
+    expect(grouped[PositionExposure.unknown]!.map((e) => e.key), ['unknown', 'missing']);
+    final flattened = grouped.values.expand((e) => e).toList();
+    expect(flattened.length, values.length);
+    expect(Map.fromEntries(flattened), values);
+    expect(flattened.fold(0.0, (s, e) => s + e.value), values.values.reduce((a, b) => a + b));
+    expect(grouped.keys.map(PositionExposure.bondCurrencyTitle).toList(),
+      ['В рублях:', 'В долларах:', 'В юанях:', 'В евро:', 'В валюте GBP:', 'Валюта номинала не определена:']);
+  });
+
+  test('bond subgroup headers are absent for currencies without holdings', () {
+    expect(PositionExposure.bondGroups(<MapEntry<String, int>>[], {}), isEmpty);
+    final single = PositionExposure.bondGroups({'cny': 1}.entries, {'cny': bond('CNY')});
+    expect(single.keys, ['CNY']);
+    expect(single['CNY']!.single.key, 'cny');
   });
 
   test('currency instruments use the base and securities prefer the quote currency', () {
@@ -67,7 +99,7 @@ void main() {
       await OnlinePriceService.init();
       final persisted = OnlinePriceService.get(ticker)!;
       expect(persisted.tradingCurrency, 'SUR');
-      expect(bond(null, cached:persisted.bondFaceUnit).section, HoldingSection.foreignBond);
+      expect(bond(null, cached:persisted.bondFaceUnit).section, HoldingSection.bond);
       expect(bond(null, cached:persisted.bondFaceUnit).currency, 'USD');
       expect(persisted.price, 64753);
     } finally {
