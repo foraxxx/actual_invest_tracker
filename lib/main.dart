@@ -21,6 +21,7 @@ import 'services/mini_history_service.dart';
 import 'services/goal_service.dart';
 import 'services/iis_service.dart';
 import 'services/online_price_service.dart';
+import 'services/asset_type_resolver.dart';
 import 'services/tour_service.dart';
 import 'services/online_settings_service.dart';
 import 'services/auto_backup_service.dart';
@@ -55,6 +56,10 @@ void main() async {
   await BackupCryptoService.init();
   await OnlineSettingsService.init();
   await OnlinePriceService.init();
+  AssetTypeResolver.observeCachedBondBoards(
+    OnlinePriceService.all.entries.map((e) => MapEntry(e.key, e.value.board)),
+  );
+  await StorageService.repairAfterQuotes();
   await TourService.init();
   await AppearanceService.init();
   await MarketFilterService.init();

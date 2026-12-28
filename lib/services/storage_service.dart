@@ -5,6 +5,7 @@ import '../models/purchase.dart';
 import '../models/income.dart';
 import '../models/plan.dart';
 import 'portfolio_service.dart';
+import 'asset_type_resolver.dart';
 
 /// Единая точка доступа к локальному хранилищу.
 /// Всё хранится в файлах Hive на диске устройства — без БД-сервера,
@@ -53,6 +54,76 @@ class StorageService {
     purchasesBox = await Hive.openBox<Purchase>('purchases$s');
     incomesBox = await Hive.openBox<Income>('incomes$s');
     plansBox = await Hive.openBox<Plan>('plans$s');
+    final revision = AssetTypeResolver.bondRevision;
+    await _repairBoxTypes(purchasesBox, plansBox);
+    _repairedRevision = revision;
+    if (revision != AssetTypeResolver.bondRevision) await repairAfterQuotes();
+  }
+
+  static int _repairedRevision = -1;
+
+  /// Use a copy only when changing type. Keep original box keys, IDs, money,
+  /// plan links, dates and portfolio isolation intact.
+  static Purchase _normalizedTrade(Purchase p) =>
+      AssetTypeResolver.needsBondRepair(p.ticker, p.type)
+          ? (p.copy()..type = AssetType.bond)
+          : p;
+
+  static Plan _normalizedPlan(Plan p) =>
+      AssetTypeResolver.needsBondRepair(p.ticker, p.type)
+          ? (p.copy()..type = AssetType.bond)
+          : p;
+
+  static Future<bool> _repairBoxTypes(Box<Purchase> tradesBox, Box<Plan> planBox) async {
+    final trades = <dynamic, Purchase>{};
+    for (final k in tradesBox.keys) {
+      final p = tradesBox.get(k);
+      if (p != null && AssetTypeResolver.needsBondRepair(p.ticker, p.type)) {
+        trades[k] = p.copy()..type = AssetType.bond;
+      }
+    }
+    final plans = <dynamic, Plan>{};
+    for (final k in planBox.keys) {
+      final p = planBox.get(k);
+      if (p != null && AssetTypeResolver.needsBondRepair(p.ticker, p.type)) {
+        plans[k] = p.copy()..type = AssetType.bond;
+      }
+    }
+    if (trades.isEmpty && plans.isEmpty) return false;
+    await Future.wait([
+      if (trades.isNotEmpty) tradesBox.putAll(trades),
+      if (plans.isNotEmpty) planBox.putAll(plans),
+    ]);
+    return true;
+  }
+
+  /// Called after exchange-classified quotes arrive, including issues missing
+  /// from the bundled catalogue. No write when nothing needs changing.
+  static Future<void> repairAfterQuotes() async {
+    final revision = AssetTypeResolver.bondRevision;
+    if (_repairedRevision == revision || !purchasesBox.isOpen || !plansBox.isOpen) return;
+    final box = purchasesBox;
+    final planBox = plansBox;
+    final changed = await _repairBoxTypes(box, planBox);
+    if (identical(box, purchasesBox) && identical(planBox, plansBox)) {
+      _repairedRevision = revision;
+      if (changed) _bump();
+    }
+  }
+
+  /// A confirmed exchange/catalogue type wins over an old stock default.
+  /// Trades and plans are useful for genuinely manual securities only.
+  static AssetType? assetTypeFor(String ticker) {
+    final id = AssetTypeResolver.key(ticker);
+    final known = AssetTypeResolver.resolve(id);
+    if (known != null) return known;
+    for (final p in purchases.reversed) {
+      if (AssetTypeResolver.key(p.ticker) == id) return p.type;
+    }
+    for (final p in plans.reversed) {
+      if (AssetTypeResolver.key(p.ticker) == id) return p.type;
+    }
+    return null;
   }
 
   /// Вызывается PortfolioService при переключении активного портфеля:
@@ -113,7 +184,7 @@ class StorageService {
     final s = _suffix(portfolioId);
     final pBox = await Hive.openBox<Purchase>('purchases$s');
     final iBox = await Hive.openBox<Income>('incomes$s');
-    final result = (purchases: pBox.values.toList(), incomes: iBox.values.toList());
+    final result = (purchases: pBox.values.map(_normalizedTrade).toList(), incomes: iBox.values.toList());
     if (portfolioId != PortfolioService.activeId) {
       await pBox.close();
       await iBox.close();
@@ -147,9 +218,9 @@ class StorageService {
     final plBox = await Hive.openBox<Plan>('plans$s');
     final result = (
       deposits: dBox.values.toList(),
-      purchases: pBox.values.toList(),
+      purchases: pBox.values.map(_normalizedTrade).toList(),
       incomes: iBox.values.toList(),
-      plans: plBox.values.toList(),
+      plans: plBox.values.map(_normalizedPlan).toList(),
     );
     // Пока читали, портфель мог стать активным — тогда эти же боксы уже
     // используются приложением, и закрывать их нельзя.
@@ -188,9 +259,9 @@ class StorageService {
         await iBox.clear();
         await plBox.clear();
         await dBox.putAll({for (final v in deposits) v.id: v});
-        await pBox.putAll({for (final v in purchases) v.id: v});
+        await pBox.putAll({for (final v in purchases) v.id: _normalizedTrade(v)});
         await iBox.putAll({for (final v in incomes) v.id: v});
-        await plBox.putAll({for (final v in plans) v.id: v});
+        await plBox.putAll({for (final v in plans) v.id: _normalizedPlan(v)});
       } finally {
         if (portfolioId != PortfolioService.activeId) {
           await dBox.close();
@@ -242,7 +313,7 @@ class StorageService {
   // --- Purchases ---
   static List<Purchase> get purchases => purchasesBox.values.toList();
   static Future<void> addPurchase(Purchase p) async {
-    await purchasesBox.put(p.id, p);
+    await purchasesBox.put(p.id, _normalizedTrade(p));
     _bump();
   }
 
@@ -263,7 +334,7 @@ class StorageService {
   /// плана, и нового, — поэтому правка количества или цены сразу видна в
   /// планах.
   static Future<void> updatePurchase(Purchase p, {String? previousPlanId}) async {
-    await purchasesBox.put(p.id, p);
+    await purchasesBox.put(p.id, _normalizedTrade(p));
     final plans = <String>{
       if (previousPlanId != null) previousPlanId,
       if (p.planId != null) p.planId!,
@@ -335,7 +406,7 @@ class StorageService {
   // --- Plans ---
   static List<Plan> get plans => plansBox.values.toList();
   static Future<void> addPlan(Plan p) async {
-    await plansBox.put(p.id, p);
+    await plansBox.put(p.id, _normalizedPlan(p));
     _bump();
   }
 
@@ -345,7 +416,7 @@ class StorageService {
   }
 
   static Future<void> updatePlan(Plan p) async {
-    await p.save();
+    await plansBox.put(p.id, _normalizedPlan(p));
     _bump();
   }
 
@@ -369,9 +440,9 @@ class StorageService {
       await incomesBox.clear();
       await plansBox.clear();
       await depositsBox.putAll({for (final value in deposits) value.id: value});
-      await purchasesBox.putAll({for (final value in purchases) value.id: value});
+      await purchasesBox.putAll({for (final value in purchases) value.id: _normalizedTrade(value)});
       await incomesBox.putAll({for (final value in incomes) value.id: value});
-      await plansBox.putAll({for (final value in plans) value.id: value});
+      await plansBox.putAll({for (final value in plans) value.id: _normalizedPlan(value)});
     }
 
     try {

@@ -137,7 +137,12 @@ class MoexQuote {
     return (365 / period).round().clamp(1, 12);
   }
 
-  bool get isBond => faceValue != null;
+  /// Cached MOEX quotes retain the board even without a nominal or market.
+  static bool isBondBoard(String board) =>
+      const {'TQOB', 'TQCB', 'TQOD', 'TQOY'}.contains(board);
+
+  bool get isBond => market == 'bonds' ||
+      (market.isEmpty && (isBondBoard(board) || faceValue != null));
 }
 
 /// Stable issuer identity returned by MOEX for a security.  Unlike a ticker,

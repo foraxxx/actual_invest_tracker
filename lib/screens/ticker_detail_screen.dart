@@ -15,6 +15,7 @@ import '../models/income.dart';
 import '../models/plan.dart';
 import '../models/purchase.dart';
 import '../services/analytics_service.dart';
+import '../services/asset_type_resolver.dart';
 import '../services/appearance_service.dart';
 import '../services/currency_service.dart';
 import '../services/favorites_service.dart';
@@ -197,18 +198,11 @@ class _TickerDetailScreenState extends State<TickerDetailScreen> {
   /// биржи, независимо от наличия покупок этой бумаги.
   /// Облигация ли это — по данным биржи. Влияет на подписи: у акции не бывает
   /// купонов, у облигации — дивидендов.
-  bool get _isBond =>
-      MoexSyncService.marketSnapshot.value[widget.ticker.toUpperCase()]?.isBond ?? false;
+  bool get _isBond => _assetTypeFor(widget.ticker) == AssetType.bond;
 
   /// Акция: у неё свой блок «Дивидендная история», выплаты с биржи для него
   /// не нужны.
-  bool get _isStock {
-    for (final p in StorageService.purchases) {
-      if (p.ticker == widget.ticker) return p.type == AssetType.stock;
-    }
-    if (MoexSyncService.marketSnapshot.value[widget.ticker.toUpperCase()]?.isFund == true) return false;
-    return !_isBond;
-  }
+  bool get _isStock => _assetTypeFor(widget.ticker) == AssetType.stock;
 
   Future<void> _loadPayouts() async {
     if (_isStock) return;
@@ -216,9 +210,8 @@ class _TickerDetailScreenState extends State<TickerDetailScreen> {
       _payoutsLoading = true;
       _payoutsError = null;
     });
-    final quote = MoexSyncService.marketSnapshot.value[widget.ticker.toUpperCase()];
     try {
-      final list = await MoexService.fetchPayouts(widget.ticker, isBond: quote?.isBond ?? false);
+      final list = await MoexService.fetchPayouts(widget.ticker, isBond: _isBond);
       if (!mounted) return;
       setState(() {
         _payouts = list;
@@ -509,11 +502,7 @@ class _TickerDetailScreenState extends State<TickerDetailScreen> {
     final ticker = widget.ticker;
     final purchases = StorageService.purchases.where((p) => p.ticker == ticker).toList()
       ..sort((a, b) => b.date.compareTo(a.date));
-    final assetType = purchases.isNotEmpty
-        ? purchases.first.type
-        : (MoexSyncService.marketSnapshot.value[ticker]?.isBond == true
-            ? AssetType.bond
-            : AssetType.stock);
+    final assetType = _assetTypeFor(ticker);
     final holding = AnalyticsService.currentHoldings()[ticker];
     // Тот же расчёт, что и на главной: по истории выплат самой бумаги, а не
     // по тому, что успел получить владелец.
@@ -1498,16 +1487,24 @@ class _TickerDetailScreenState extends State<TickerDetailScreen> {
   // Действия
   // ---------------------------------------------------------------------------
 
-  /// Быстрая сделка прямо со страницы бумаги: тикер, тип, валюта и сектор
-  /// берутся из последней сделки, чтобы не вводить их заново.
+  /// Быстрая сделка: тип определяется по выпуску, а не по валюте или сектору.
+  /// Валюту расчётов и сектор предыдущей сделки сохраняем как раньше.
   Future<void> _quickTradeSheet(BuildContext context, String ticker, String name, bool isSell) async {
-    final prior = StorageService.purchases.where((p) => p.ticker == ticker).toList()
+    final id = AssetTypeResolver.key(ticker);
+    final prior = StorageService.purchases.where((p) => AssetTypeResolver.key(p.ticker) == id).toList()
       ..sort((a, b) => b.date.compareTo(a.date));
-    final type = prior.isNotEmpty ? prior.first.type : AssetType.stock;
+
+    final quote = MoexSyncService.marketSnapshot.value[id];
+    final type = AssetTypeResolver.resolve(id, quote: quote,
+        previous: prior.isNotEmpty ? prior.first.type : StorageService.assetTypeFor(id));
+    if (type == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Неизвестен тип бумаги. Добавьте её через «Сделки», указав тип актива.'),
+      ));
+      return;
+    }
     final currency = prior.isNotEmpty ? prior.first.currency : 'RUB';
     final sector = prior.isNotEmpty ? prior.first.sector : '';
-
-    final quote = MoexSyncService.marketSnapshot.value[ticker.toUpperCase()];
     final lotSize = quote?.lotSize ?? 1;
     final qtyCtrl = TextEditingController(text: '1');
     // Продать можно не больше, чем есть на счету.
@@ -1784,16 +1781,7 @@ class _TickerDetailScreenState extends State<TickerDetailScreen> {
     return PriceSanityService.warning(perUnit, market!);
   }
 
-  AssetType _assetTypeFor(String ticker) {    for (final purchase in StorageService.purchases.reversed) {
-      if (purchase.ticker.toUpperCase() == ticker.toUpperCase()) {
-        return purchase.type;
-      }
-    }
-    final quote = MoexSyncService.marketSnapshot.value[ticker.toUpperCase()];
-    if (quote?.isBond == true) return AssetType.bond;
-    // Паи фондов из основного режима торгов — фонд, а не акция.
-    if (quote?.isFund == true) return AssetType.etf;
-    return AssetType.stock;
-  }
+  AssetType _assetTypeFor(String ticker) =>
+      StorageService.assetTypeFor(ticker) ?? AssetType.other;
 
 }

@@ -263,6 +263,9 @@ class _MarketScreenState extends State<MarketScreen> {
 
     // Условия по купону касаются только облигаций — акции они не отсекают.
     if (q.isBond) {
+      // Сохранённая цена знает выпуск и режим торгов, но не тип его купона.
+      // При явном фильтре не выдаём неизвестный купон за плавающий/постоянный.
+      if (q.sourceField == 'cache' && _filter.coupon != CouponMode.any) return false;
       switch (_filter.coupon) {
         case CouponMode.fixed:
           if (q.isFloater) return false;

@@ -163,13 +163,8 @@ class ValueForecastService {
     return result;
   }
 
-  static AssetType _typeOf(String ticker) {
-    final key = ticker.toUpperCase();
-    for (final p in StorageService.purchases.reversed) {
-      if (p.ticker.toUpperCase() == key) return p.type;
-    }
-    return MoexSyncService.marketSnapshot.value[key]?.isBond == true ? AssetType.bond : AssetType.stock;
-  }
+  static AssetType _typeOf(String ticker) =>
+      StorageService.assetTypeFor(ticker) ?? AssetType.other;
 
   /// Облигация: купоны и погашения из графика биржи.
   ///

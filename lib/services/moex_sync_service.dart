@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 
 import '../models/purchase.dart';
 import 'analytics_service.dart';
+import 'asset_type_resolver.dart';
 import 'currency_service.dart';
 import 'dividend_history_service.dart';
 import 'favorites_service.dart';
@@ -125,6 +126,8 @@ class MoexSyncService with WidgetsBindingObserver {
       if (tickers.isEmpty) return;
       final quotes = await MoexService.fetchQuotes(tickers: tickers);
       if (quotes.isEmpty) return;
+      AssetTypeResolver.observe(quotes.values);
+      await StorageService.repairAfterQuotes();
       marketSnapshot.value = {...marketSnapshot.value, ...quotes};
       await OnlinePriceService.saveAll(quotes);
     } catch (_) {
@@ -148,6 +151,8 @@ class MoexSyncService with WidgetsBindingObserver {
       final quotes = await MoexService.fetchQuotes(tickers: {key});
       final quote = quotes[key];
       if (quote == null) return null;
+      AssetTypeResolver.observe([quote]);
+      await StorageService.repairAfterQuotes();
       marketSnapshot.value = {...marketSnapshot.value, key: quote};
       await OnlinePriceService.saveAll({key: quote});
       return quote;
@@ -230,6 +235,8 @@ class MoexSyncService with WidgetsBindingObserver {
           : trackedTickers.isEmpty
               ? <String, MoexQuote>{}
               : await MoexService.fetchQuotes(tickers: trackedTickers);
+      AssetTypeResolver.observe(quotes.values);
+      await StorageService.repairAfterQuotes();
       marketSnapshot.value = loadFullMarket
           ? quotes
           : <String, MoexQuote>{...marketSnapshot.value, ...quotes};

@@ -1,5 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import '../models/purchase.dart';
+import '../services/asset_type_resolver.dart';
 import '../services/moex_sync_service.dart';
 import '../services/logo_service.dart';
 
@@ -35,16 +37,17 @@ class TickerAvatar extends StatelessWidget {
     return _palettes[hash.abs() % _palettes.length];
   }
 
-  /// Что за бумага — по режиму торгов с биржи, а если её там нет, то по виду
-  /// тикера: у облигаций он начинается с RU000, у ОФЗ — с SU.
+  /// Используем подтверждённый тип, а не угадываем его по префиксу тикера.
   IconData? get _kindIcon {
     final upper = ticker.toUpperCase();
     final quote = MoexSyncService.marketSnapshot.value[upper];
-    final board = quote?.board;
-
-    if (board == 'TQOB' || upper.startsWith('SU')) return Icons.account_balance_rounded;
-    if (board == 'TQCB' || upper.startsWith('RU000')) return Icons.receipt_long_rounded;
-    if (board == 'TQTF' || quote?.isFund == true) return Icons.pie_chart_rounded;
+    final type = AssetTypeResolver.resolve(upper, quote: quote);
+    if (type == AssetType.bond) {
+      return quote?.board == 'TQOB' || upper.startsWith('SU')
+          ? Icons.account_balance_rounded
+          : Icons.receipt_long_rounded;
+    }
+    if (type == AssetType.etf) return Icons.pie_chart_rounded;
     return null;
   }
 

@@ -373,13 +373,8 @@ class StressTestService {
     return (1 - math.pow(1 + y, -years)) / y;
   }
 
-  static AssetType _typeOf(String ticker) {
-    final key = ticker.toUpperCase();
-    for (final p in StorageService.purchases.reversed) {
-      if (p.ticker.toUpperCase() == key) return p.type;
-    }
-    return MoexSyncService.marketSnapshot.value[key]?.isBond == true ? AssetType.bond : AssetType.stock;
-  }
+  static AssetType _typeOf(String ticker) =>
+      StorageService.assetTypeFor(ticker) ?? AssetType.other;
 
   static String _nameOf(String ticker) {
     final key = ticker.toUpperCase();
