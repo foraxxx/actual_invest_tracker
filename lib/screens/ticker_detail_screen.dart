@@ -82,7 +82,7 @@ class _TickerDetailScreenState extends State<TickerDetailScreen> {
     final quote = MoexSyncService.marketSnapshot.value[widget.ticker.toUpperCase()];
     final face = quote?.faceValue;
     return quote?.isBond == true && face != null && face > 0
-        ? points.map((e) => MapEntry(e.key, e.value * face / 100)).toList()
+        ? points.map((e) => MapEntry(e.key, CurrencyService.toRub(e.value * face / 100, quote!.faceUnit, date: e.key))).toList()
         : points;
   }
 
@@ -1027,6 +1027,7 @@ class _TickerDetailScreenState extends State<TickerDetailScreen> {
     final quote = MoexSyncService.marketSnapshot.value[widget.ticker.toUpperCase()];
     if (quote == null || !quote.isBond) return const SizedBox.shrink();
 
+    final breakdown = quote.bondPrice;
     final face = quote.faceValue ?? 0;
     final currency = quote.faceUnit.toUpperCase() == 'SUR' ? 'RUB' : quote.faceUnit.toUpperCase();
     final faceRub = CurrencyService.toRub(face, currency);
@@ -1092,6 +1093,23 @@ class _TickerDetailScreenState extends State<TickerDetailScreen> {
                   icon: Icons.payments_outlined,
                 ),
               ),
+            ],
+            if (breakdown != null) ...[
+              const SizedBox(height: 12),
+              const Divider(),
+              for (final entry in [
+                ('Чистая цена', Fmt.money(breakdown.cleanRub)),
+                (breakdown.estimated ? 'НКД (расчётный)' : 'НКД',
+                  breakdown.accruedRub == null ? 'нет данных' : Fmt.money(breakdown.accruedRub!)),
+                if (breakdown.accruedRub != null) ('Цена с НКД', Fmt.money(breakdown.totalRub)),
+              ])
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 3),
+                  child: Row(children: [
+                    Expanded(child: Text(entry.$1)),
+                    Text(entry.$2, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  ]),
+                ),
             ],
             if (quote.yieldPct != null) ...[
               const SizedBox(height: 12),
@@ -1188,8 +1206,8 @@ class _TickerDetailScreenState extends State<TickerDetailScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Цена на бирже',
-                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                    Text(assetType == AssetType.bond ? 'Чистая цена без НКД' : 'Цена на бирже',
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
                     if (subtitle.isNotEmpty) ...[
                       const SizedBox(height: 2),
                       Text(
@@ -1499,12 +1517,14 @@ class _TickerDetailScreenState extends State<TickerDetailScreen> {
 
     // Подставляем актуальную цену: сначала биржевая, потом ручная, потом цена
     // последней сделки. Поле остаётся обычным — своё значение можно вписать.
-    final onlinePrice = quote?.price ?? AnalyticsService.priceFor(ticker);
+    final onlineRub = quote?.price ?? AnalyticsService.priceFor(ticker);
+    final tradeRate = CurrencyService.currentRate(currency);
+    final onlinePrice = onlineRub == null || tradeRate <= 0 ? null : onlineRub / tradeRate;
     final knownPrice = onlinePrice ??
         ManualPriceService.get(ticker) ??
         (prior.isNotEmpty ? prior.first.pricePerUnit : null);
     final priceSource = onlinePrice != null
-        ? 'цена с биржи'
+        ? (quote?.bondPrice?.accruedRub != null ? 'цена с биржи с НКД' : 'цена с биржи')
         : ManualPriceService.get(ticker) != null
             ? 'цена, указанная вручную'
             : prior.isNotEmpty

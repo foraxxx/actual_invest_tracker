@@ -1,9 +1,13 @@
 import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/services.dart' show rootBundle;
+import 'package:http/io_client.dart';
 
 import 'package:http/http.dart' as http;
 import 'package:xml/xml.dart';
 
 import 'currency_service.dart';
+import 'bond_price.dart';
 import 'moex_sync_service.dart';
 
 /// Котировка одной бумаги, приведённая к рублям за штуку.
@@ -11,9 +15,9 @@ class MoexQuote {
   final String ticker;
   final String shortName;
 
-  /// Цена в рублях за одну бумагу. Для облигаций уже пересчитана из процентов
-  /// от номинала.
+  /// Цена в рублях за одну бумагу, включая известный или расчётный НКД.
   final double price;
+  final BondPrice? bondPrice;
 
   /// Из какого поля ответа взята цена — нужно, чтобы в диагностике было видно,
   /// почему приехало именно это число.
@@ -65,6 +69,7 @@ class MoexQuote {
     required this.ticker,
     required this.shortName,
     required this.price,
+    this.bondPrice,
     required this.sourceField,
     required this.board,
     required this.market,
@@ -210,6 +215,24 @@ class MoexException implements Exception {
 class MoexService {
   MoexService._();
 
+  // The November APK includes this CA for ISS. Keep trust local to this host.
+  static Future<http.Response> _issGet(Uri uri) async {
+    if (uri.scheme != 'https' || uri.host != _host) {
+      throw ArgumentError('Expected an HTTPS ISS endpoint');
+    }
+    final context = SecurityContext(withTrustedRoots: true);
+    final pem = await rootBundle.load('android/app/src/main/res/raw/russian_trusted_root_ca.pem');
+    context.setTrustedCertificatesBytes(pem.buffer.asUint8List(pem.offsetInBytes, pem.lengthInBytes));
+    final client = IOClient(HttpClient(context: context));
+    try {
+      final request = http.Request('GET', uri)..followRedirects = false;
+      final response = await client.send(request).timeout(_timeout);
+      return await http.Response.fromStream(response).timeout(_timeout);
+    } finally {
+      client.close();
+    }
+  }
+
   static const _host = 'iss.moex.com';
   static const _timeout = Duration(seconds: 15);
 
@@ -220,14 +243,16 @@ class MoexService {
     (market: 'shares', board: 'TQTF'), // биржевые фонды
     (market: 'shares', board: 'TQIF'), // паи закрытых и интервальных ПИФ
     (market: 'bonds', board: 'TQCB'), // корпоративные облигации
+    (market: 'bonds', board: 'TQOD'),
+    (market: 'bonds', board: 'TQOY'),
     (market: 'bonds', board: 'TQOB'), // ОФЗ
   ];
 
   /// Колонки запрашиваем явно — ответ по всему режиму иначе весит сотни
   /// килобайт, а на мобильном интернете это заметно.
   static const _securitiesColumns =
-      'SECID,SHORTNAME,ISIN,PREVPRICE,PREVLEGALCLOSEPRICE,FACEVALUE,FACEUNIT,MATDATE,LOTSIZE,'
-      'COUPONPERCENT,COUPONVALUE,COUPONPERIOD,SECTYPE';
+      'SECID,SHORTNAME,ISIN,PREVPRICE,PREVLEGALCLOSEPRICE,FACEVALUE,FACEUNIT,PREVDATE,MATDATE,LOTSIZE,'
+      'COUPONPERCENT,COUPONVALUE,COUPONPERIOD,SECTYPE,ACCRUEDINT,CURRENCYID,NEXTCOUPON,SETTLEDATE';
   static const _marketdataColumns =
       'SECID,LAST,LCURRENTPRICE,MARKETPRICE,UPDATETIME,VALTODAY,YIELD';
 
@@ -289,6 +314,33 @@ class MoexService {
     return result;
   }
 
+  static double? _rate(String code, DateTime? day) {
+    final unit = code.trim().toUpperCase();
+    if (unit == 'RUB' || unit == 'SUR') return 1;
+    if (!CurrencyService.trackedCurrencies.contains(unit)) return null;
+    return CurrencyService.rateFor(unit, date: day);
+  }
+
+  static BondPrice? priceBond(Map<String, dynamic> sec, double percent, {
+    required DateTime now, DateTime? previousDay,
+  }) {
+    final unit = (sec['FACEUNIT'] ?? '').toString();
+    final settlementUnit = (sec['CURRENCYID'] ?? 'SUR').toString();
+    final settlement = DateTime.tryParse((sec['SETTLEDATE'] ?? '').toString()) ?? now;
+    return BondPrice.calculate(
+      percent: percent,
+      face: _toDouble(sec['FACEVALUE']) ?? 0,
+      faceRate: _rate(unit, previousDay),
+      settlementRate: _rate(settlementUnit, previousDay),
+      settlement: previousDay ?? settlement,
+      accrued: previousDay == null ? _toDouble(sec['ACCRUEDINT']) : null,
+      coupon: _toDouble(sec['COUPONVALUE']),
+      annualPercent: _toDouble(sec['COUPONPERCENT']),
+      period: _toDouble(sec['COUPONPERIOD'])?.round(),
+      nextCoupon: DateTime.tryParse((sec['NEXTCOUPON'] ?? '').toString()),
+    );
+  }
+
   /// Загружает один режим торгов целиком.
   static Future<List<MoexQuote>> fetchBoard({
     required String market,
@@ -305,7 +357,7 @@ class MoexService {
 
     final http.Response response;
     try {
-      response = await http.get(uri).timeout(_timeout);
+      response = await _issGet(uri);
     } catch (e) {
       throw MoexException('нет связи с биржей ($e)');
     }
@@ -363,7 +415,13 @@ class MoexService {
       // Облигации на бирже котируются в процентах от номинала: 110,5 значит
       // 110,5% от 1000 ₽, то есть 1105 ₽. В приложении цены хранятся в рублях,
       // поэтому пересчитываем сразу здесь.
-      final price = (isBondMarket && faceValue != null && faceValue > 0) ? raw * faceValue / 100 : raw;
+      final code = (sec['FACEUNIT'] ?? '').toString().trim().toUpperCase();
+      final unit = !isBondMarket || code == 'SUR' ? 'RUB' : code;
+      if (isBondMarket && (faceValue == null || faceValue <= 0)) continue;
+      final bond = isBondMarket ? priceBond(sec, raw, now: now) : null;
+      if (isBondMarket && bond == null) continue;
+      final price = bond?.totalRub ?? raw;
+      final prevDate = DateTime.tryParse((sec['PREVDATE'] ?? '').toString());
 
       // Закрытие прошлого дня — для изменения «за сегодня». Официальное
       // закрытие точнее, цена последней сделки вчера — запасной вариант.
@@ -371,19 +429,22 @@ class MoexService {
       if (prevRaw == null || prevRaw <= 0) prevRaw = _toDouble(sec['PREVPRICE']);
       final prevClose = prevRaw == null || prevRaw <= 0
           ? null
-          : (isBondMarket && faceValue != null && faceValue > 0) ? prevRaw * faceValue / 100 : prevRaw;
+          : isBondMarket
+              ? priceBond(sec, prevRaw, now: now, previousDay: prevDate)?.totalRub
+              : prevRaw;
 
       quotes.add(MoexQuote(
         ticker: ticker,
         shortName: (sec['SHORTNAME'] as String?) ?? ticker,
         price: price,
+        bondPrice: bond,
         sourceField: field,
         board: board,
         market: market,
         lotSize: (_toDouble(sec['LOTSIZE'])?.round().clamp(1, 1000000) ?? 1).toInt(),
         isin: (sec['ISIN'] as String?) ?? '',
         faceValue: faceValue,
-        faceUnit: '${sec['FACEUNIT'] ?? 'SUR'}',
+        faceUnit: unit,
         matDate: DateTime.tryParse('${sec['MATDATE']}'),
         turnover: _toDouble(md['VALTODAY']) ?? 0,
         yieldPct: _toDouble(md['YIELD']),
@@ -1081,7 +1142,7 @@ class MoexService {
   static Future<Map<String, dynamic>> _getJson(Uri uri) async {
     final http.Response response;
     try {
-      response = await http.get(uri).timeout(_timeout);
+      response = await _issGet(uri);
     } catch (e) {
       throw MoexException('нет связи с биржей ($e)');
     }

@@ -109,7 +109,7 @@ class AnalyticsService {
     final prev = quote?.prevClose;
     if (quote == null || prev == null || prev <= 0) return null;
     if ((h.displayPrice - quote.price).abs() > 1e-9) return null;
-    final rub = CurrencyService.toRub((quote.price - prev) * h.qty, h.currency);
+    final rub = (quote.price - prev) * h.qty;
     return (rub: rub, pct: (quote.price / prev - 1) * 100);
   }
 
@@ -317,8 +317,9 @@ class AnalyticsService {
           : ManualPriceService.priceAt(ticker, date);
       // На прошлую дату — цена закрытия биржи того дня, если история уже
       // загружена; иначе, как раньше, цена последней сделки.
+      final onlineRub = date == null ? priceFor(ticker) : null;
       final displayPx = date == null
-          ? (priceFor(ticker) ?? manualPx ?? lastPx)
+          ? (onlineRub ?? manualPx ?? lastPx)
           : (manualPx ?? PortfolioHistoryService.priceAt(ticker, date) ?? lastPx);
       result[ticker] = HoldingInfo(
         qty: q,
@@ -328,7 +329,7 @@ class AnalyticsService {
         hasManualPrice: manualPx != null,
         currency: cur,
         costBasisRub: costBasisRub[ticker]!,
-        valueRub: CurrencyService.toRub(q * displayPx, cur, date: date),
+        valueRub: onlineRub != null ? q * onlineRub : CurrencyService.toRub(q * displayPx, cur, date: date),
       );
     });
     return result;
@@ -749,8 +750,8 @@ class AnalyticsService {
       final cur = currencyOf[ticker] ?? 'RUB';
       final lastPx = lastPrice[ticker] ?? 0;
       final manualPx = ManualPriceService.get(ticker);
-      final displayPx = priceFor(ticker) ?? manualPx ?? lastPx;
-      final v = CurrencyService.toRub(q * displayPx, cur);
+      final onlineRub = priceFor(ticker);
+      final v = onlineRub != null ? q * onlineRub : CurrencyService.toRub(q * (manualPx ?? lastPx), cur);
       valueRub += v;
       unrealizedRub += v - costBasisRub[ticker]!;
     });

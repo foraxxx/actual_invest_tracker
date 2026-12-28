@@ -1326,6 +1326,10 @@ class _MarketScreenState extends State<MarketScreen> {
                 Fmt.price(q.price, currency: '₽', isBond: q.isBond),
                 style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
               ),
+              if (q.bondPrice != null)
+                Text(q.bondPrice!.accruedRub == null ? 'без НКД' :
+                    q.bondPrice!.estimated ? 'с расч. НКД' : 'с НКД',
+                    style: TextStyle(fontSize: 10, color: context.dim)),
               if (change != null) ...[
                 const SizedBox(height: 3),
                 Container(

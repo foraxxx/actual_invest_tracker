@@ -172,7 +172,7 @@ class HomeWidgetService {
           'b': quote.board,
           'm': market,
           'q': q,
-          'k': rate,
+          'k': 1.0, // Сетевая цена уже в рублях.
           'p': quote.price,
           if (quote.prevClose != null) 'c': quote.prevClose,
         };

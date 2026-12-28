@@ -26,6 +26,7 @@ class OnlinePrice {
   });
 
   Map<String, dynamic> toJson() => {
+        'rubWithAccrued': true,
         'p': price,
         't': fetchedAt.toIso8601String(),
         'n': shortName,
@@ -35,6 +36,9 @@ class OnlinePrice {
       };
 
   static OnlinePrice? fromJson(Map<String, dynamic> j) {
+    // Старый кэш облигаций мог содержать USD или CNY под видом рублей.
+    if (j['rubWithAccrued'] != true &&
+        const {'TQCB', 'TQOB', 'TQOD', 'TQOY'}.contains(j['b'])) return null;
     final p = (j['p'] as num?)?.toDouble();
     final t = DateTime.tryParse('${j['t']}');
     if (p == null || t == null) return null;

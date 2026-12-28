@@ -71,7 +71,7 @@ class WidgetUpdateWorker(context: Context, params: WorkerParameters) : Worker(co
 
     private fun fetchBoard(market: String, board: String, secids: List<String>): Map<String, Pair<Double, Double?>> {
         val query = "iss.meta=off&iss.only=securities,marketdata" +
-            "&securities.columns=SECID,PREVPRICE,PREVLEGALCLOSEPRICE,FACEVALUE" +
+            "&securities.columns=SECID,PREVPRICE,PREVLEGALCLOSEPRICE,FACEVALUE,FACEUNIT,ACCRUEDINT,CURRENCYID" +
             "&marketdata.columns=SECID,LAST,LCURRENTPRICE,MARKETPRICE" +
             "&securities=" + URLEncoder.encode(secids.joinToString(","), "UTF-8")
         val url = URL("https://iss.moex.com/iss/engines/stock/markets/$market/boards/$board/securities.json?$query")
@@ -99,7 +99,12 @@ class WidgetUpdateWorker(context: Context, params: WorkerParameters) : Worker(co
                 // Облигации котируются в процентах от номинала.
                 val face = if (bonds) num(s, "FACEVALUE")?.takeIf { it > 0 } else null
                 val k = if (face != null) face / 100 else 1.0
-                result[id] = Pair(raw * k, prevRaw?.let { it * k })
+                // Валютные бумаги оценивает Flutter по курсам приложения.
+                // Без курса сохраняем последнюю полную рублёвую цену из снимка.
+                if (bonds && (face == null || s.optString("FACEUNIT") !in setOf("RUB", "SUR")
+                    || s.optString("CURRENCYID", "SUR") !in setOf("RUB", "SUR"))) continue
+                val accrued = if (bonds) (num(s, "ACCRUEDINT") ?: continue) else 0.0
+                result[id] = Pair(raw * k + accrued, prevRaw?.let { it * k + accrued })
             }
             return result
         } finally {

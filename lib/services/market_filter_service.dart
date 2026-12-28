@@ -57,6 +57,7 @@ extension MarketKindX on MarketKind {
       };
 
   static MarketKind? fromBoard(String board) {
+    if (board == 'TQOD' || board == 'TQOY') return MarketKind.corpBonds;
     for (final k in MarketKind.values) {
       if (k.board == board) return k;
     }

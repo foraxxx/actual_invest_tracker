@@ -366,7 +366,7 @@ class ValueForecastService {
     final quote = MoexSyncService.marketSnapshot.value[key];
     double? price;
     if (quote != null && quote.price > 0) {
-      price = plan.type == AssetType.bond ? CurrencyService.toRub(quote.price, quote.faceUnit) : quote.price;
+      price = quote.price; // Уже в рублях за бумагу.
     }
     price ??= OnlinePriceService.get(key)?.price;
     if (price == null || price <= 0) price = plan.targetPrice;

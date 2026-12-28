@@ -77,6 +77,7 @@ flutter:
   # Шрифт для PDF: встроенные шрифты библиотеки pdf не знают кириллицу, и
   # русский текст в отчёте выходил бы пустыми квадратами.
   assets:
+    - android/app/src/main/res/raw/russian_trusted_root_ca.pem
     - assets/fonts/DejaVuSansCondensed.ttf
     - assets/fonts/DejaVuSansCondensed-Bold.ttf
     # Встроенные логотипы бумаг и история дивидендов.

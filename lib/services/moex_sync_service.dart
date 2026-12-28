@@ -202,6 +202,24 @@ class MoexSyncService with WidgetsBindingObserver {
         return;
       }
 
+      // Курсы валют кладём в общую историю сегодняшней датой: валютные
+      // операции пересчитываются по курсу на дату сделки, поэтому онлайн
+      // может обновлять только сегодняшнюю точку. Всё, что раньше, остаётся
+      // значением, введённым вручную.
+      try {
+        final rates = await MoexService.fetchCurrencyRates();
+        currencyRates.value = rates;
+        for (final e in rates.entries) {
+          // Каждые десять секунд перезаписывать одно и то же значение незачем.
+          if (e.value < CurrencyService.minPlausibleRate) continue;
+          if ((CurrencyService.currentRate(e.key) - e.value).abs() > 0.0001) {
+            await CurrencyService.setRateAt(e.key, DateTime.now(), e.value);
+          }
+        }
+      } catch (_) {
+        // Курсы — не главное: если не приехали, загрузим котировки по сохранённым курсам.
+      }
+
       final loadFullMarket = fullMarket ?? _marketVisible;
       final trackedTickers = <String>{
         ...AnalyticsService.currentHoldings().keys.map((ticker) => ticker.toUpperCase()),
@@ -228,24 +246,6 @@ class MoexSyncService with WidgetsBindingObserver {
           if (trackedTickers.contains(e.key)) e.key: e.value,
       };
       await OnlinePriceService.saveAll(toSave);
-
-      // Курсы валют кладём в общую историю сегодняшней датой: валютные
-      // операции пересчитываются по курсу на дату сделки, поэтому онлайн
-      // может обновлять только сегодняшнюю точку. Всё, что раньше, остаётся
-      // значением, введённым вручную.
-      try {
-        final rates = await MoexService.fetchCurrencyRates();
-        currencyRates.value = rates;
-        for (final e in rates.entries) {
-          // Каждые десять секунд перезаписывать одно и то же значение незачем.
-          if (e.value < CurrencyService.minPlausibleRate) continue;
-          if ((CurrencyService.currentRate(e.key) - e.value).abs() > 0.0001) {
-            await CurrencyService.setRateAt(e.key, DateTime.now(), e.value);
-          }
-        }
-      } catch (_) {
-        // Курсы — не главное: если не приехали, котировки всё равно обновились.
-      }
 
       await _refreshSectorData(quotes);
       unawaited(DividendHistoryService.refreshPortfolios());
