@@ -1,5 +1,6 @@
 
 import 'package:flutter/material.dart';
+import '../design/equal_height_row.dart';
 
 import '../design/charts.dart';
 import '../design/fields.dart';
@@ -187,22 +188,22 @@ class _ValueForecastBodyState extends State<ValueForecastBody> {
             endLabel: '${Fmt.monthShort(points.last.date.month)} ${points.last.date.year}',
           ),
           const SizedBox(height: 8),
-          Row(
+          EqualHeightRow(
+            gap: 4,
             children: [
               for (final sc in ForecastScenario.values)
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(_scenarioLabel(sc), style: TextStyle(fontSize: 11, color: context.dim)),
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerLeft,
-                        child: Text(Fmt.money(results[sc]!.breakdown.end),
-                            style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: _scenarioColor(sc))),
-                      ),
-                    ],
-                  ),
+                Column(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(_scenarioLabel(sc), style: TextStyle(fontSize: 11, color: context.dim)),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(Fmt.money(results[sc]!.breakdown.end),
+                          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: _scenarioColor(sc))),
+                    ),
+                  ],
                 ),
             ],
           ),

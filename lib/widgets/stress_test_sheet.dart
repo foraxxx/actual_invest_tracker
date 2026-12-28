@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import '../design/equal_height_row.dart';
 
 import '../design/format.dart';
 import '../design/motion.dart';
@@ -170,13 +171,13 @@ class _StressSheetState extends State<_StressSheet> {
     );
   }
 
-  Widget _chip(BuildContext context, String label, bool on, VoidCallback onTap) => Padding(
-        padding: const EdgeInsets.only(right: 6),
+  Widget _chip(BuildContext context, String label, bool on, VoidCallback onTap, {bool paired = false}) => Padding(
+        padding: EdgeInsets.only(right: paired ? 0 : 6),
         child: Pressable(
           onTap: onTap,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 150),
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+            padding: EdgeInsets.symmetric(horizontal: 12, vertical: paired ? 6 : 0),
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: on ? context.accent.withOpacity(0.18) : Colors.transparent,
@@ -185,6 +186,7 @@ class _StressSheetState extends State<_StressSheet> {
             ),
             child: Text(
               label,
+              textAlign: TextAlign.center,
               style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: on ? context.accent : null),
             ),
           ),
@@ -422,10 +424,11 @@ class _StressSheetState extends State<_StressSheet> {
           ],
         ),
         const SizedBox(height: 10),
-        Row(
+        EqualHeightRow(
+          gap: 6,
           children: [
-            SizedBox(height: 30, child: _chip(context, 'По типам', !_byLoss, () => setState(() => _byLoss = false))),
-            SizedBox(height: 30, child: _chip(context, 'По потерям', _byLoss, () => setState(() => _byLoss = true))),
+            _chip(context, 'По типам', !_byLoss, () => setState(() => _byLoss = false), paired: true),
+            _chip(context, 'По потерям', _byLoss, () => setState(() => _byLoss = true), paired: true),
           ],
         ),
         const SizedBox(height: 6),

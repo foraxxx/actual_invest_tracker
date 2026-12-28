@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import '../design/equal_height_row.dart';
 
 import '../design/format.dart';
 import '../design/motion.dart';
@@ -337,40 +338,39 @@ Future<void> showPassiveGoalDetailsSheet(BuildContext context) {
                     ..._monthPayouts(context, ctx, p, p.months[month!], withTitle: !average),
                   ],
                   const SizedBox(height: 16),
-                  Row(
+                  EqualHeightRow(
+                    gap: 10,
                     children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: () {
-                            Navigator.pop(ctx);
-                            showGoalEditSheet(context, kind: GoalKind.passive);
-                          },
-                          icon: const Icon(Icons.edit_outlined, size: 18),
-                          label: const Text('Изменить'),
-                        ),
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          showGoalEditSheet(context, kind: GoalKind.passive);
+                        },
+                        icon: const Icon(Icons.edit_outlined, size: 18),
+                        label: const Text('Изменить'),
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(foregroundColor: AppColors.negative),
-                          onPressed: () async {
-                            final ok = await showDialog<bool>(
-                              context: ctx,
-                              builder: (d) => AlertDialog(
-                                title: const Text('Удалить цель?'),
-                                actions: [
-                                  TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Отмена')),
-                                  TextButton(style: TextButton.styleFrom(foregroundColor: AppColors.negative), onPressed: () => Navigator.pop(d, true), child: const Text('Удалить')),
-                                ],
-                              ),
-                            );
-                            if (ok != true) return;
-                            if (ctx.mounted) Navigator.pop(ctx);
-                            await GoalService.savePassive(null);
-                          },
-                          icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                          label: const Text('Удалить'),
-                        ),
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(foregroundColor: AppColors.negative),
+                        onPressed: () async {
+                          final ok = await showDialog<bool>(
+                            context: ctx,
+                            builder: (d) => AlertDialog(
+                              title: const Text('Удалить цель?'),
+                              actions: [
+                                TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Отмена')),
+                                TextButton(
+                                    style: TextButton.styleFrom(foregroundColor: AppColors.negative),
+                                    onPressed: () => Navigator.pop(d, true),
+                                    child: const Text('Удалить')),
+                              ],
+                            ),
+                          );
+                          if (ok != true) return;
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          await GoalService.savePassive(null);
+                        },
+                        icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                        label: const Text('Удалить'),
                       ),
                     ],
                   ),
@@ -925,16 +925,13 @@ class _MonthGrid extends StatelessWidget {
     for (int r = 0; r * 3 < plan.months.length; r++) {
       rows.add(Padding(
         padding: const EdgeInsets.only(bottom: 6),
-        child: Row(
+        child: EqualHeightRow(
+          gap: 6,
           children: [
-            for (int c = 0; c < 3; c++) ...[
-              if (c > 0) const SizedBox(width: 6),
-              Expanded(
-                child: r * 3 + c < plan.months.length
-                    ? _cell(context, r * 3 + c, plan.months[r * 3 + c], target)
-                    : const SizedBox.shrink(),
-              ),
-            ],
+            for (int c = 0; c < 3; c++)
+              r * 3 + c < plan.months.length
+                  ? _cell(context, r * 3 + c, plan.months[r * 3 + c], target)
+                  : const SizedBox.shrink(),
           ],
         ),
       ));

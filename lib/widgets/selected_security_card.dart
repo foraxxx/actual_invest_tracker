@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../design/equal_height_row.dart';
 
 import '../design/format.dart';
 import '../design/tokens.dart';
@@ -145,6 +146,7 @@ class LotStepper extends StatelessWidget {
   final int lotSize;
   final VoidCallback onChanged;
   final bool autofocus;
+  final bool showLabel;
 
   /// Больше скольких лотов ввести нельзя — для продажи: сколько есть.
   final int? maxLots;
@@ -155,6 +157,7 @@ class LotStepper extends StatelessWidget {
     required this.lotSize,
     required this.onChanged,
     this.autofocus = false,
+    this.showLabel = true,
     this.maxLots,
   });
 
@@ -186,55 +189,75 @@ class LotStepper extends StatelessWidget {
         ),
       );
     }
+
+    final field = Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: context.isDark ? Colors.white.withOpacity(0.04) : AppColors.lightSurfaceHigh,
+        borderRadius: AppRadius.all(AppRadius.sm),
+        border: Border.all(color: context.hairline, width: 1.2),
+      ),
+      child: Row(
+        children: [
+          btn(Icons.remove_rounded, -1),
+          Expanded(
+            child: TextField(
+              controller: controller,
+              autofocus: autofocus,
+              keyboardType: TextInputType.number,
+              textAlign: TextAlign.center,
+              onChanged: (_) {
+                // Больше, чем есть, продать нельзя — число уменьшается.
+                if (maxLots != null && maxLots! > 0 && _lots > maxLots!) {
+                  controller.text = '$maxLots';
+                  controller.selection = TextSelection.collapsed(offset: controller.text.length);
+                }
+                onChanged();
+              },
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              decoration: const InputDecoration(
+                isDense: true,
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                filled: false,
+                contentPadding: EdgeInsets.symmetric(vertical: 8),
+              ),
+            ),
+          ),
+          btn(Icons.add_rounded, 1),
+        ],
+      ),
+    );
+    if (!showLabel) return field;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(left: 2, bottom: 4),
-          child: Text('Лотов', style: TextStyle(fontSize: 12, color: context.dim)),
-        ),
-        Container(
-          padding: const EdgeInsets.all(4),
-          decoration: BoxDecoration(
-            color: context.isDark ? Colors.white.withOpacity(0.04) : AppColors.lightSurfaceHigh,
-            borderRadius: AppRadius.all(AppRadius.sm),
-            border: Border.all(color: context.hairline, width: 1.2),
-          ),
-          child: Row(
-            children: [
-              btn(Icons.remove_rounded, -1),
-              Expanded(
-                child: TextField(
-                  controller: controller,
-                  autofocus: autofocus,
-                  keyboardType: TextInputType.number,
-                  textAlign: TextAlign.center,
-                  onChanged: (_) {
-                    // Больше, чем есть, продать нельзя — число уменьшается.
-                    if (maxLots != null && maxLots! > 0 && _lots > maxLots!) {
-                      controller.text = '$maxLots';
-                      controller.selection = TextSelection.collapsed(offset: controller.text.length);
-                    }
-                    onChanged();
-                  },
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                  decoration: const InputDecoration(
-                    isDense: true,
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    filled: false,
-                    contentPadding: EdgeInsets.symmetric(vertical: 8),
-                  ),
-                ),
-              ),
-              btn(Icons.add_rounded, 1),
-            ],
-          ),
-        ),
-      ],
+      children: [_lotLabel(context), field],
     );
   }
+}
+
+Widget _lotLabel(BuildContext context) => Padding(
+      padding: const EdgeInsets.only(left: 2, bottom: 4),
+      child: Text('Лотов', style: TextStyle(fontSize: 12, color: context.dim)),
+    );
+
+/// The lot label belongs above the quantity control. Match just the two
+/// bordered fields below it, retaining the previous 5:4 width ratio.
+class LotPriceFields extends StatelessWidget {
+  final LotStepper lots;
+  final Widget price;
+
+  const LotPriceFields({super.key, required this.lots, required this.price});
+
+  @override
+  Widget build(BuildContext context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _lotLabel(context),
+          EqualHeightRow(gap: 10, flexes: const [5, 4], children: [lots, price]),
+        ],
+      );
 }
 
 /// «1 100 лотов × 10 = 11 000 шт» — подпись под строкой с лотами и ценой.

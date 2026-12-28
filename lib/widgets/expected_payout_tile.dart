@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../design/equal_height_row.dart';
 
 import '../design/format.dart';
 import '../design/surfaces.dart';
@@ -194,43 +195,40 @@ class ExpectedPayoutTile extends StatelessWidget {
           if (total != null) total,
           if (confirm) ...[
             const SizedBox(height: 10),
-            Row(
+            EqualHeightRow(
               children: [
-                Expanded(
-                  child: GradientButton(
-                    label: 'Пришло',
-                    onPressed: () async {
-                      await confirmExpectedPayout(
-                        ticker: ticker,
-                        name: name,
-                        expected: p,
-                        // Дивиденд приходит в среднем через две недели после
-                        // отсечки, купон — в день купона.
-                        paidDate: p.isBond ? p.date : p.date.add(const Duration(days: 14)),
-                      );
-                      onChanged();
-                    },
-                  ),
+                GradientButton(
+                  maxLines: 3,
+                  label: 'Пришло',
+                  onPressed: () async {
+                    await confirmExpectedPayout(
+                      ticker: ticker,
+                      name: name,
+                      expected: p,
+                      // Дивиденд приходит в среднем через две недели после
+                      // отсечки, купон — в день купона.
+                      paidDate: p.isBond ? p.date : p.date.add(const Duration(days: 14)),
+                    );
+                    onChanged();
+                  },
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: GradientButton(
-                    label: 'Другая сумма',
-                    secondary: true,
-                    onPressed: () async {
-                      final paid = p.isBond ? p.date : p.date.add(const Duration(days: 14));
-                      await showAddIncomeSheet(
-                        context,
-                        ticker: ticker,
-                        name: name,
-                        isBond: p.isBond,
-                        initialDate: paid,
-                        initialAmount: (net * 100).round() / 100,
-                        title: 'Выплата пришла',
-                      );
-                      onChanged();
-                    },
-                  ),
+                GradientButton(
+                  maxLines: 3,
+                  label: 'Другая сумма',
+                  secondary: true,
+                  onPressed: () async {
+                    final paid = p.isBond ? p.date : p.date.add(const Duration(days: 14));
+                    await showAddIncomeSheet(
+                      context,
+                      ticker: ticker,
+                      name: name,
+                      isBond: p.isBond,
+                      initialDate: paid,
+                      initialAmount: (net * 100).round() / 100,
+                      title: 'Выплата пришла',
+                    );
+                    onChanged();
+                  },
                 ),
               ],
             ),

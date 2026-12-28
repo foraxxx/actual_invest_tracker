@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import '../design/equal_height_row.dart';
 
 import '../design/fields.dart';
 import '../design/format.dart';
@@ -308,9 +309,7 @@ class _RealReturnSheetState extends State<_RealReturnSheet> {
 
     String signed(double? v) => v == null ? '—' : '${v >= 0 ? '+' : '−'}${v.abs().toStringAsFixed(2)}%';
 
-    Widget modeChip(String label, bool on, VoidCallback onTap) => Padding(
-          padding: const EdgeInsets.only(right: 6),
-          child: GestureDetector(
+    Widget modeChip(String label, bool on, VoidCallback onTap) => GestureDetector(
             onTap: onTap,
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 150),
@@ -320,13 +319,14 @@ class _RealReturnSheetState extends State<_RealReturnSheet> {
                 border: Border.all(color: on ? ctx.accent : ctx.hairline),
                 borderRadius: BorderRadius.circular(16),
               ),
+              alignment: Alignment.center,
               child: Text(
                 label,
+                textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: on ? ctx.accent : null),
               ),
             ),
-          ),
-        );
+          );
 
     void setMode(bool annual) {
       if (annual == _annualMode) return;
@@ -364,7 +364,8 @@ class _RealReturnSheetState extends State<_RealReturnSheet> {
         ],
       ),
       const SizedBox(height: 12),
-      Row(
+      EqualHeightRow(
+        gap: 6,
         children: [
           modeChip('С начала периода', !annualMode, () => setMode(false)),
           modeChip('В годовых', annualMode, () => setMode(true)),

@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import '../design/equal_height_row.dart';
 import 'package:uuid/uuid.dart';
 import '../design/charts.dart';
 import '../design/fields.dart';
@@ -1034,30 +1035,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             ),
             const SizedBox(height: 16),
-            Row(
-                children: [
-                  Expanded(
-                    child: StatTile(
-                      label: 'Вложено своих',
-                      icon: Icons.account_balance_wallet_outlined,
-                      value: cash.invested,
-                      formatter: (v) => Fmt.money(v),
-                      color: AppColors.info,
-                      compact: true,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: StatTile(
-                      label: 'Свободные деньги',
-                      icon: Icons.savings_outlined,
-                      value: cash.cash,
-                      formatter: (v) => Fmt.money(v),
-                      color: AppColors.gold,
-                      compact: true,
-                    ),
-                  ),
-                ],
+            EqualHeightRow(
+              gap: 10,
+              children: [
+                StatTile(
+                  label: 'Вложено своих',
+                  icon: Icons.account_balance_wallet_outlined,
+                  value: cash.invested,
+                  formatter: (v) => Fmt.money(v),
+                  color: AppColors.info,
+                  compact: true,
+                ),
+                StatTile(
+                  label: 'Свободные деньги',
+                  icon: Icons.savings_outlined,
+                  value: cash.cash,
+                  formatter: (v) => Fmt.money(v),
+                  color: AppColors.gold,
+                  compact: true,
+                ),
+              ],
             ),
             const SizedBox(height: 12),
             _cashFormulaCard(
@@ -1103,22 +1100,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             ],
             const SizedBox(height: 14),
-            Row(
+            EqualHeightRow(
+              gap: 10,
               children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () => _cashEntrySheet(withdrawal: true),
-                    icon: const Icon(Icons.north_east_rounded, size: 17),
-                    label: const Text('Вывод'),
-                  ),
+                OutlinedButton.icon(
+                  onPressed: () => _cashEntrySheet(withdrawal: true),
+                  icon: const Icon(Icons.north_east_rounded, size: 17),
+                  label: const Text('Вывод'),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () => _cashEntrySheet(withdrawal: false),
-                    icon: const Icon(Icons.south_west_rounded, size: 17),
-                    label: const Text('Пополнение'),
-                  ),
+                OutlinedButton.icon(
+                  onPressed: () => _cashEntrySheet(withdrawal: false),
+                  icon: const Icon(Icons.south_west_rounded, size: 17),
+                  label: const Text('Пополнение'),
                 ),
               ],
             ),

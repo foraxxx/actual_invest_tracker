@@ -1,5 +1,6 @@
 
 import 'package:flutter/material.dart';
+import '../design/equal_height_row.dart';
 
 import '../design/charts.dart';
 import '../design/fields.dart';
@@ -929,40 +930,39 @@ Future<void> showGoalDetailsSheet(BuildContext context) {
               style: TextStyle(fontSize: 11.5, height: 1.4, color: ctx.dim),
             ),
             const SizedBox(height: 16),
-            Row(
+            EqualHeightRow(
+              gap: 10,
               children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      showGoalEditSheet(context);
-                    },
-                    icon: const Icon(Icons.edit_outlined, size: 18),
-                    label: const Text('Изменить'),
-                  ),
+                OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    showGoalEditSheet(context);
+                  },
+                  icon: const Icon(Icons.edit_outlined, size: 18),
+                  label: const Text('Изменить'),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(foregroundColor: AppColors.negative),
-                    onPressed: () async {
-                      final ok = await showDialog<bool>(
-                        context: ctx,
-                        builder: (d) => AlertDialog(
-                          title: const Text('Удалить цель?'),
-                          actions: [
-                            TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Отмена')),
-                            TextButton(style: TextButton.styleFrom(foregroundColor: AppColors.negative), onPressed: () => Navigator.pop(d, true), child: const Text('Удалить')),
-                          ],
-                        ),
-                      );
-                      if (ok != true) return;
-                      await GoalService.delete();
-                      if (ctx.mounted) Navigator.pop(ctx);
-                    },
-                    icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                    label: const Text('Удалить'),
-                  ),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(foregroundColor: AppColors.negative),
+                  onPressed: () async {
+                    final ok = await showDialog<bool>(
+                      context: ctx,
+                      builder: (d) => AlertDialog(
+                        title: const Text('Удалить цель?'),
+                        actions: [
+                          TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Отмена')),
+                          TextButton(
+                              style: TextButton.styleFrom(foregroundColor: AppColors.negative),
+                              onPressed: () => Navigator.pop(d, true),
+                              child: const Text('Удалить')),
+                        ],
+                      ),
+                    );
+                    if (ok != true) return;
+                    await GoalService.delete();
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  },
+                  icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                  label: const Text('Удалить'),
                 ),
               ],
             ),

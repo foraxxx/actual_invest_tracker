@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../design/equal_height_row.dart';
+import '../design/matched_fields.dart';
 
 import '../design/fields.dart';
 import '../design/format.dart';
@@ -174,19 +176,16 @@ Future<void> showEditTradeSheet(BuildContext context, Purchase trade, {bool with
                 style: TextStyle(fontSize: 11.5, color: ctx.dim, fontWeight: FontWeight.w600),
               ),
               const SizedBox(height: 12),
-              Row(
+              EqualHeightRow(
+                gap: 10,
                 children: [
-                  Expanded(child: AppTextField(controller: feeCtrl, label: 'Комиссия', number: true)),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: AppDropdown<String>(
-                      value: currency,
-                      label: 'Валюта',
-                      items: const ['RUB', 'USD', 'EUR', 'CNY']
-                          .map((c) => DropdownMenuItem(value: c, child: Text(c)))
-                          .toList(),
-                      onChanged: (v) => setSheetState(() => currency = v ?? 'RUB'),
-                    ),
+                  MatchedTextField(controller: feeCtrl, label: 'Комиссия', number: true),
+                  MatchedDropdown<String>(
+                    value: currency,
+                    label: 'Валюта',
+                    items:
+                        const ['RUB', 'USD', 'EUR', 'CNY'].map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
+                    onChanged: (v) => setSheetState(() => currency = v ?? 'RUB'),
                   ),
                 ],
               ),

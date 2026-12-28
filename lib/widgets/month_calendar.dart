@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import '../design/equal_height_row.dart';
 
 import '../design/format.dart';
 import '../design/motion.dart';
@@ -171,15 +172,7 @@ class _MonthCalendarState extends State<MonthCalendar> {
   Widget _row(List<Widget> children) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 5),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          for (int i = 0; i < children.length; i++) ...[
-            if (i > 0) const SizedBox(width: 5),
-            Expanded(child: children[i]),
-          ],
-        ],
-      ),
+      child: EqualHeightRow(gap: 5, children: children),
     );
   }
 
@@ -318,8 +311,13 @@ class _MonthCell extends StatelessWidget {
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(8),
-        border: selected ? Border.all(color: color, width: 1.6) : null,
       ),
+      // The selection outline overlays the cell: it must not change padding
+      // or the row's height when the user taps a month.
+      foregroundDecoration: selected
+          ? BoxDecoration(borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: color, width: 1.6))
+          : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

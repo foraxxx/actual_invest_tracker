@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../design/charts.dart';
+import '../design/date_picker.dart';
 import '../design/fields.dart';
 import '../design/format.dart';
 import '../design/motion.dart';
@@ -60,22 +61,124 @@ const _emojis = [
   '🏦', '💰', '🎉', '📚', '🧴', '🪴',
 ];
 
-String _sourceLabel(BudgetSource s, BudgetConfig config) => switch (s) {
-      BudgetSource.auto => 'Авто',
-      BudgetSource.half => 'Пополам',
-      BudgetSource.salary => config.names[0],
-      BudgetSource.advance => config.names[1],
-      BudgetSource.manual => 'Вручную',
-    };
+String _sourceHint(BudgetSource source) => source == BudgetSource.auto
+    ? 'Приложение выберет выплату, где больше свободных денег. '
+      'Уже распределённые суммы сохранятся при изменении доходов.'
+    : 'Задайте отдельно сумму с каждой выплаты. Переносы и отметки не изменятся.';
 
-String _sourceHint(BudgetSource s, BudgetConfig config) => switch (s) {
-      BudgetSource.auto => 'Приложение выберет выплату, где больше свободных денег. '
-          'Уже распределённые суммы сохранятся при изменении доходов.',
-      BudgetSource.half => 'Поровну с обеих выплат.',
-      BudgetSource.salary => 'Вся сумма — с выплаты «${config.names[0]}».',
-      BudgetSource.advance => 'Вся сумма — с выплаты «${config.names[1]}».',
-      BudgetSource.manual => 'Задайте отдельно сумму с каждой выплаты. Переносы и отметки не изменятся.',
-    };
+/// Два новых варианта формы. Старые способы деления всё ещё понимает
+/// BudgetService; открываем их как заполненные ручные поля и не мигрируем
+/// сам план, если пользователь ничего не менял.
+class _AllocationToggle extends StatelessWidget {
+  final BudgetSource selected;
+  final ValueChanged<BudgetSource> onChanged;
+  const _AllocationToggle({required this.selected, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    const values = [BudgetSource.manual, BudgetSource.auto];
+    String label(BudgetSource source) => source == BudgetSource.manual ? 'Вручную' : 'Авто';
+    const style = TextStyle(fontSize: 13, fontWeight: FontWeight.w600);
+    return LayoutBuilder(builder: (context, box) {
+      final painter = TextPainter(
+        text: TextSpan(text: label(BudgetSource.manual), style: DefaultTextStyle.of(context).style.merge(style)),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout();
+      final enoughWidth = box.maxWidth >= (painter.width + 8) * 2 + 8;
+      final height = math.max(42.0, painter.height + 16);
+      painter.dispose();
+      if (enoughWidth) {
+        return SegmentedToggle<BudgetSource>(
+          values: values,
+          selected: selected,
+          height: height,
+          labelOf: label,
+          onChanged: onChanged,
+        );
+      }
+      // Крупный системный шрифт/очень узкое окно: обе подписи читаются
+      // целиком, не уменьшая одну надпись относительно другой.
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        for (final source in values)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Semantics(
+              selected: selected == source,
+              child: OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: selected == source
+                      ? context.accent.withOpacity(0.13) : null,
+                  textStyle: style,
+                ),
+                onPressed: () { if (selected != source) onChanged(source); },
+                child: Text(label(source), style: style),
+              ),
+            ),
+          ),
+      ]);
+    });
+  }
+}
+
+/// Равные поля суммы и даты. Дата использует то же оформление InputDecorator,
+/// что и AppTextField, вместо второго, более высокого вида поля.
+class _BudgetDateInput extends StatelessWidget {
+  final String label;
+  final DateTime value;
+  final DateTime firstDate;
+  final DateTime lastDate;
+  final ValueChanged<DateTime> onPicked;
+  const _BudgetDateInput({super.key, required this.label, required this.value,
+    required this.firstDate, required this.lastDate, required this.onPicked});
+
+  @override
+  Widget build(BuildContext context) {
+    const style = TextStyle(fontSize: 15, fontWeight: FontWeight.w600);
+    return Semantics(
+      button: true,
+      label: '$label, ${Fmt.date(value)}',
+      child: InkWell(
+        borderRadius: AppRadius.all(AppRadius.sm),
+        onTap: () async {
+          final date = await showAppDatePicker(context: context, initialDate: value,
+              firstDate: firstDate, lastDate: lastDate);
+          if (date != null) onPicked(date);
+        },
+        child: InputDecorator(
+          decoration: InputDecoration(labelText: label, prefixIcon: const Icon(Icons.event_rounded, size: 19)),
+          baseStyle: style,
+          isEmpty: false,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(Fmt.date(value), style: style, maxLines: 1, softWrap: false),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Один компактный ряд с равными ширинами/высотами, либо столбик там,
+/// где половины экрана уже недостаточно для доступных полей ввода.
+class _BudgetFieldPair extends StatelessWidget {
+  final Widget first;
+  final Widget second;
+  const _BudgetFieldPair({required this.first, required this.second});
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+    if (box.maxWidth < 300 || MediaQuery.textScalerOf(context).scale(13) > 17) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [first, const SizedBox(height: 8), second]);
+    }
+    return IntrinsicHeight(child: Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [Expanded(child: first), const SizedBox(width: 8), Expanded(child: second)],
+    ));
+  });
+}
 
 /// Общий черновик формы добавления и редактирования траты. По умолчанию
 /// видны обе ячейки, даже если исходный план был распределён через «Авто».
@@ -120,9 +223,14 @@ class _BudgetAllocationDraft {
   BudgetItem? item({bool preserveUnchanged = false}) {
     if (source == BudgetSource.manual) {
       final result = manualItem;
-      if (result != null && preserveUnchanged && !_modeChanged && initial != null &&
-          (result.manualSplit![0] - original[0]).abs() < 0.005 &&
-          (result.manualSplit![1] - original[1]).abs() < 0.005) {
+      final displayUnchanged = [
+        for (int i = 0; i < 2; i++)
+          split[i].text == (original[i] > 0 ? _plain(original[i]) : ''),
+      ].every((same) => same);
+      if (preserveUnchanged && !_modeChanged && initial != null &&
+          (displayUnchanged || (result != null &&
+            (result.manualSplit![0] - original[0]).abs() < 0.005 &&
+            (result.manualSplit![1] - original[1]).abs() < 0.005))) {
         // Просто открыли/сохранили форму — не заменяем прежний режим и
         // не округляем уже существующие суммы.
         return initial;
@@ -169,36 +277,31 @@ List<Widget> _allocationFields(
   return [
     Text('С какой выплаты откладывать', style: TextStyle(fontSize: 12, color: ctx.dim)),
     const SizedBox(height: 6),
-    SegmentedToggle<BudgetSource>(
-      values: const [BudgetSource.manual, BudgetSource.auto, BudgetSource.half,
-        BudgetSource.salary, BudgetSource.advance],
+    _AllocationToggle(
       selected: draft.source,
-      height: 42,
-      labelOf: (s) => _sourceLabel(s, config),
-      onChanged: (s) {
-        draft.select(s, preview);
+      onChanged: (source) {
+        draft.select(source, preview);
         refresh();
       },
     ),
     const SizedBox(height: 10),
     if (draft.source == BudgetSource.manual) ...[
-      LayoutBuilder(builder: (context, box) {
-        Widget field(int i) => AppTextField(
-          key: ValueKey('budget-split-$i'),
-          controller: draft.split[i],
-          label: '${config.names[i]}, ₽',
+      _BudgetFieldPair(
+        first: AppTextField(
+          key: const ValueKey('budget-split-0'),
+          controller: draft.split[0],
+          label: '${config.names[0]}, ₽',
           number: true,
           onChanged: (_) => refresh(),
-        );
-        if (box.maxWidth < 300 || MediaQuery.textScalerOf(context).scale(13) > 17) {
-          return Column(children: [field(0), const SizedBox(height: 8), field(1)]);
-        }
-        return Row(children: [
-          Expanded(child: field(0)),
-          const SizedBox(width: 8),
-          Expanded(child: field(1)),
-        ]);
-      }),
+        ),
+        second: AppTextField(
+          key: const ValueKey('budget-split-1'),
+          controller: draft.split[1],
+          label: '${config.names[1]}, ₽',
+          number: true,
+          onChanged: (_) => refresh(),
+        ),
+      ),
       const SizedBox(height: 6),
       if (manual != null)
         Text('Итого: ${Fmt.money(manual.amount, decimals: manual.amount == manual.amount.roundToDouble() ? 0 : 2)}',
@@ -212,7 +315,7 @@ List<Widget> _allocationFields(
         onChanged: (_) => refresh(),
       ),
     const SizedBox(height: 5),
-    Text(_sourceHint(draft.source, config),
+    Text(_sourceHint(draft.source),
         style: TextStyle(fontSize: 11, color: ctx.dim, height: 1.35)),
   ];
 }
@@ -484,14 +587,22 @@ class _BudgetScreenState extends State<BudgetScreen> {
     final result = <Widget>[
       TourSpot(
         id: 'budget_pay',
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(child: _payTile(v, 0)),
-            const SizedBox(width: 8),
-            Expanded(child: _payTile(v, 1)),
-          ],
-        ),
+        child: LayoutBuilder(builder: (context, box) {
+          if (box.maxWidth < 270 || MediaQuery.textScalerOf(context).scale(13) > 22) {
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [_payTile(v, 0), const SizedBox(height: 8), _payTile(v, 1)]);
+          }
+          // Высота обеих карточек равна большей естественной высоте:
+          // перенос даты, премия или статус выплаты не ломают ряд.
+          return IntrinsicHeight(child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: _payTile(v, 0)),
+              const SizedBox(width: 8),
+              Expanded(child: _payTile(v, 1)),
+            ],
+          ));
+        }),
       ),
     ];
 
@@ -542,36 +653,34 @@ class _BudgetScreenState extends State<BudgetScreen> {
     final daysLeft = date.difference(day0).inDays;
     final extras = v.data.extras.where((e) => e.payout == i).toList();
     final left = v.leftFor(i);
+    Widget line(String text, TextStyle style) => SizedBox(
+      width: double.infinity,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: Text(text, style: style, maxLines: 1, softWrap: false),
+      ),
+    );
     return AppCard(
+      key: ValueKey('budget-pay-tile-$i'),
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
       radius: AppRadius.sm,
       onTap: () => _incomeSheet(v),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            v.config.names[i],
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 11.5, color: context.dim, fontWeight: FontWeight.w700),
-          ),
+          line(v.config.names[i], TextStyle(fontSize: 11.5, color: context.dim, fontWeight: FontWeight.w700)),
           const SizedBox(height: 2),
-          AdaptiveSingleLineText(
-            _num(v.data.income[i]),
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-          ),
+          line(_num(v.data.income[i]), const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
           Text(
             '${date.day} ${_monthsGen[date.month - 1]} · '
             '${came ? 'пришла' : daysLeft <= 31 ? 'через ${_days(daysLeft)}' : 'ожидается'}',
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
             style: TextStyle(fontSize: 11, color: v.dayMoved(i) ? AppColors.gold : context.dim),
           ),
           for (final e in extras.take(2))
             Text(
               '+ ${e.name.isEmpty ? 'поступление' : e.name.toLowerCase()} ${_num(e.amount)}',
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontSize: 11, color: AppColors.gold, fontWeight: FontWeight.w600),
             ),
           if (left > 0.5) ...[
@@ -850,6 +959,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
         children: [
           Expanded(
             child: GestureDetector(
+              key: ValueKey('budget-category-row-${c.id}'),
               behavior: HitTestBehavior.opaque,
               onTap: () => _itemMenu(c.id),
               child: Column(
@@ -1317,7 +1427,11 @@ class _BudgetScreenState extends State<BudgetScreen> {
                     setSheet(() => error = 'Введите неотрицательные суммы');
                     return;
                   }
-                  await BudgetService.setItem(y, m, id, item, reallocateAuto: draft.source == BudgetSource.auto);
+                  // Сохранение неизменённого черновика не записывает заново
+                  // старый пресет/ручной план или зафиксированные отметки.
+                  if (!identical(item, draft.initial)) {
+                    await BudgetService.setItem(y, m, id, item, reallocateAuto: draft.source == BudgetSource.auto);
+                  }
                   if (ctx.mounted) Navigator.pop(ctx);
                 },
               ),
@@ -1650,24 +1764,21 @@ class _BudgetScreenState extends State<BudgetScreen> {
               ),
               const SizedBox(height: 14),
               for (int i = 0; i < 2; i++) ...[
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: AppTextField(controller: incomeCtrl[i], label: '${config.names[i]}, ₽', number: true),
-                    ),
-                    const SizedBox(width: 8),
-                    SizedBox(
-                      width: 150,
-                      child: AppDateField(
-                        value: DateTime(_y, _m, days[i]),
-                        label: days[i] == defaultDay(i) ? 'Когда приходит' : 'Только в этом месяце',
-                        firstDate: DateTime(_y, _m, 1),
-                        lastDate: DateTime(_y, _m, dim),
-                        onPicked: (d) => setSheet(() => days[i] = d.day),
-                      ),
-                    ),
-                  ],
+                _BudgetFieldPair(
+                  first: AppTextField(
+                    key: ValueKey('budget-income-amount-$i'),
+                    controller: incomeCtrl[i],
+                    label: '${config.names[i]}, ₽',
+                    number: true,
+                  ),
+                  second: _BudgetDateInput(
+                    key: ValueKey('budget-income-date-$i'),
+                    value: DateTime(_y, _m, days[i]),
+                    label: days[i] == defaultDay(i) ? 'Когда приходит' : 'В этом месяце',
+                    firstDate: DateTime(_y, _m, 1),
+                    lastDate: DateTime(_y, _m, dim),
+                    onPicked: (d) => setSheet(() => days[i] = d.day),
+                  ),
                 ),
                 const SizedBox(height: 10),
               ],
@@ -1781,32 +1892,24 @@ class _BudgetScreenState extends State<BudgetScreen> {
               const SizedBox(height: 14),
               AppTextField(controller: nameCtrl, label: 'Название', hint: 'Премия'),
               const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: AppTextField(
-                      controller: amountCtrl,
-                      label: 'Сумма, ₽',
-                      number: true,
-                      onChanged: (_) {
-                        if (error != null) setSheet(() => error = null);
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  SizedBox(
-                    width: 150,
-                    child: AppDateField(
-                      value: DateTime(_y, _m, day),
-                      label: 'Дата',
-                      firstDate: DateTime(_y, _m, 1),
-                      lastDate: DateTime(_y, _m, dim),
-                      onPicked: (d) {
-                        setSheet(() => day = d.day);
-                      },
-                    ),
-                  ),
-                ],
+              _BudgetFieldPair(
+                first: AppTextField(
+                  key: const ValueKey('budget-extra-amount'),
+                  controller: amountCtrl,
+                  label: 'Сумма, ₽',
+                  number: true,
+                  onChanged: (_) {
+                    if (error != null) setSheet(() => error = null);
+                  },
+                ),
+                second: _BudgetDateInput(
+                  key: const ValueKey('budget-extra-date'),
+                  value: DateTime(_y, _m, day),
+                  label: 'Дата',
+                  firstDate: DateTime(_y, _m, 1),
+                  lastDate: DateTime(_y, _m, dim),
+                  onPicked: (d) => setSheet(() => day = d.day),
+                ),
               ),
               const SizedBox(height: 12),
               Text('Распределять вместе с выплатой', style: TextStyle(fontSize: 12, color: ctx.dim)),

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../design/equal_height_row.dart';
 
 import '../data/securities.dart';
 import '../design/format.dart';
@@ -158,44 +159,41 @@ class PendingPayoutsCard extends StatelessWidget {
               ),
             ),
           const SizedBox(height: 12),
-          Row(
+          EqualHeightRow(
             children: [
-              Expanded(
-                child: GradientButton(
-                  label: many ? 'Все пришли' : 'Пришла',
-                  onPressed: () async {
-                    for (final p in list) {
-                      await confirmExpectedPayout(
-                        ticker: p.ticker,
-                        name: p.name,
-                        expected: p.payout,
-                        paidDate: p.paidDate,
-                      );
-                    }
-                    onChanged();
-                  },
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: GradientButton(
-                  label: 'Другая сумма',
-                  secondary: true,
-                  onPressed: () async {
-                    // Первая из списка — остальные останутся на главной.
-                    final p = list.first;
-                    await showAddIncomeSheet(
-                      context,
+              GradientButton(
+                maxLines: 3,
+                label: many ? 'Все пришли' : 'Пришла',
+                onPressed: () async {
+                  for (final p in list) {
+                    await confirmExpectedPayout(
                       ticker: p.ticker,
                       name: p.name,
-                      isBond: p.payout.isBond,
-                      initialDate: p.paidDate,
-                      initialAmount: (p.net * 100).round() / 100,
-                      title: 'Выплата пришла',
+                      expected: p.payout,
+                      paidDate: p.paidDate,
                     );
-                    onChanged();
-                  },
-                ),
+                  }
+                  onChanged();
+                },
+              ),
+              GradientButton(
+                maxLines: 3,
+                label: 'Другая сумма',
+                secondary: true,
+                onPressed: () async {
+                  // Первая из списка — остальные останутся на главной.
+                  final p = list.first;
+                  await showAddIncomeSheet(
+                    context,
+                    ticker: p.ticker,
+                    name: p.name,
+                    isBond: p.payout.isBond,
+                    initialDate: p.paidDate,
+                    initialAmount: (p.net * 100).round() / 100,
+                    title: 'Выплата пришла',
+                  );
+                  onChanged();
+                },
               ),
             ],
           ),

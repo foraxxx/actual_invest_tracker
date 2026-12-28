@@ -25,6 +25,61 @@ import '../widgets/updated_ago.dart';
 import 'home_screen.dart';
 import 'ticker_detail_screen.dart';
 
+/// Расчётные курсы в компактной строке. Источник/дата доступны в
+/// настройках и по долгому нажатию; котировки МБ остаются для графика.
+class MarketRatesCard extends StatelessWidget {
+  const MarketRatesCard({super.key});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+    child: ValueListenableBuilder<int>(
+      valueListenable: CurrencyService.version,
+      builder: (context, _, __) => AppCard(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: Row(
+          children: [
+            for (final c in CurrencyService.trackedCurrencies) ...[
+              Expanded(child: Builder(builder: (context) {
+                final info = CurrencyService.currentRateInfo(c);
+                final value = info.rate.toStringAsFixed(2).replaceAll('.', ',');
+                final details = [
+                  '$c: $value ₽',
+                  info.source,
+                  if (info.effectiveDate != null) Fmt.date(info.effectiveDate!),
+                  if (info.stale) 'Не обновлён',
+                ].join(' · ');
+                return Tooltip(
+                  message: details,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(c, style: TextStyle(fontSize: 11,
+                            fontWeight: FontWeight.w700, color: context.dim)),
+                          const SizedBox(width: 4),
+                          Text(value, style: TextStyle(fontSize: 14.5,
+                            fontWeight: FontWeight.w700,
+                            color: info.stale ? AppColors.warning : null)),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              })),
+              if (c != CurrencyService.trackedCurrencies.last)
+                Container(width: 1, height: 18, color: context.hairline),
+            ],
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
 /// Все бумаги, которые торгуются на Мосбирже, с котировками. Список приходит
 /// из того же цикла обновления, что и цены портфеля, поэтому экран не ходит в
 /// сеть отдельно — он просто показывает последний снимок рынка.
@@ -480,69 +535,7 @@ class _MarketScreenState extends State<MarketScreen> {
     await MoexSyncService.instance.refreshNow(fullMarket: true, force: true);
   }
 
-  Widget _ratesCard() {
-    const visibleCurrencies = ['USD', 'EUR', 'CNY'];
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-      child: ValueListenableBuilder<int>(
-        valueListenable: CurrencyService.version,
-        builder: (context, _, __) => ValueListenableBuilder<Map<String, double>>(
-          valueListenable: MoexSyncService.currencyRates,
-          builder: (context, online, __) => AppCard(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final c in visibleCurrencies) ...[
-                  Expanded(child: Builder(builder: (context) {
-                    final info = CurrencyService.currentRateInfo(c);
-                    final quote = MoexService.marketCurrencyQuotes[c];
-                    final dim = info.stale ? AppColors.warning : context.dim;
-                    return Column(
-                      children: [
-                        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                          Text(c, style: TextStyle(fontSize: 11,
-                              fontWeight: FontWeight.w700, color: context.dim)),
-                          const SizedBox(width: 4),
-                          Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: Text(
-                            info.rate.toStringAsFixed(2).replaceAll('.', ','),
-                            style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
-                          ))),
-                        ]),
-                        const SizedBox(height: 3),
-                        Text(info.source, textAlign: TextAlign.center,
-                            style: TextStyle(fontSize: 10, color: dim)),
-                        if (info.effectiveDate != null)
-                          Text(Fmt.date(info.effectiveDate!), textAlign: TextAlign.center,
-                            style: TextStyle(fontSize: 9.5, color: dim)),
-                        if (info.stale)
-                          Text('Не обновлён', textAlign: TextAlign.center,
-                            style: TextStyle(fontSize: 9.5, color: dim)),
-                        // Мосбиржа — отдельный индикативный инструмент. Не
-                        // подменяем им применяемый в портфеле курс ЦБ.
-                        if (quote != null && online.containsKey(c)) ...[
-                          const SizedBox(height: 5),
-                          Text('МБ ${quote.rate.toStringAsFixed(2).replaceAll('.', ',')}',
-                            style: TextStyle(fontSize: 11, color: context.dim)),
-                          Text(quote.observedAt == null
-                            ? 'Дата неизвестна'
-                            : Fmt.date(quote.observedAt!),
-                            textAlign: TextAlign.center,
-                            style: TextStyle(fontSize: 9.5, color: context.dim)),
-                        ],
-                      ],
-                    );
-                  })),
-                  if (c != visibleCurrencies.last)
-                    Container(width: 1, height: 45, color: context.hairline),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget _ratesCard() => const MarketRatesCard();
 
   /// Значения графика отдельным списком.
   ///

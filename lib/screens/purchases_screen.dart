@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../design/equal_height_row.dart';
+import '../design/matched_fields.dart';
 import '../widgets/tax_widgets.dart';
 import '../services/currency_service.dart';
 import '../services/iis_service.dart';
@@ -1001,32 +1003,23 @@ class _PositionCard extends StatelessWidget {
               ],
             ],
             const SizedBox(height: 10),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Expanded(
-                  flex: 5,
-                  child: LotStepper(
-                    controller: draft.qtyCtrl,
-                    lotSize: draft.lotSize,
-                    maxLots: draft.isSell ? _maxLots() : null,
-                    onChanged: onChanged,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  flex: 4,
-                  child: AppTextField(
-                    controller: draft.priceCtrl,
-                    label: 'Цена за бумагу',
-                    number: true,
-                    onChanged: (_) {
-                      draft.priceInput.userEdited();
-                      onChanged();
-                    },
-                  ),
-                ),
-              ],
+            LotPriceFields(
+              lots: LotStepper(
+                showLabel: false,
+                controller: draft.qtyCtrl,
+                lotSize: draft.lotSize,
+                maxLots: draft.isSell ? _maxLots() : null,
+                onChanged: onChanged,
+              ),
+              price: MatchedTextField(
+                controller: draft.priceCtrl,
+                label: 'Цена за бумагу',
+                number: true,
+                onChanged: (_) {
+                  draft.priceInput.userEdited();
+                  onChanged();
+                },
+              ),
             ),
             LotCaption(
               lots: draft.lots,
@@ -1038,29 +1031,23 @@ class _PositionCard extends StatelessWidget {
               },
             ),
             const SizedBox(height: 10),
-            Row(
+            EqualHeightRow(
+              gap: 10,
+              flexes: date != null ? const [3, 2] : null,
               children: [
-                if (date != null) ...[
-                  Expanded(
-                    flex: 3,
-                    child: AppDateField(
-                      value: date,
-                      label: 'Дата',
-                      lastDate: DateTime.now(),
-                      firstDate: DateTime(2010),
-                      onPicked: onDate,
-                    ),
+                if (date != null)
+                  AppDateField(
+                    value: date,
+                    label: 'Дата',
+                    lastDate: DateTime.now(),
+                    firstDate: DateTime(2010),
+                    onPicked: onDate,
                   ),
-                  const SizedBox(width: 10),
-                ],
-                Expanded(
-                  flex: 2,
-                  child: AppTextField(
-                    controller: draft.feeCtrl,
-                    label: 'Комиссия',
-                    number: true,
-                    onChanged: (_) => onChanged(),
-                  ),
+                MatchedTextField(
+                  controller: draft.feeCtrl,
+                  label: 'Комиссия',
+                  number: true,
+                  onChanged: (_) => onChanged(),
                 ),
               ],
             ),

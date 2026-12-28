@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import '../design/matched_fields.dart';
 import 'package:uuid/uuid.dart';
 import '../design/charts.dart';
 import '../design/date_picker.dart';
@@ -1598,31 +1599,22 @@ class _PlansScreenState extends State<PlansScreen> {
                   },
                 ),
                 const SizedBox(height: 12),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Expanded(
-                      flex: 5,
-                      child: LotStepper(
-                        controller: qtyCtrl,
-                        lotSize: lotSize,
-                        onChanged: () => setSheetState(() {}),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      flex: 4,
-                      child: AppTextField(
-                        controller: priceCtrl,
-                        label: 'Цена за бумагу',
-                        number: true,
-                        onChanged: (_) {
-                          priceEdited = true;
-                          setSheetState(() {});
-                        },
-                      ),
-                    ),
-                  ],
+                LotPriceFields(
+                  lots: LotStepper(
+                    showLabel: false,
+                    controller: qtyCtrl,
+                    lotSize: lotSize,
+                    onChanged: () => setSheetState(() {}),
+                  ),
+                  price: MatchedTextField(
+                    controller: priceCtrl,
+                    label: 'Цена за бумагу',
+                    number: true,
+                    onChanged: (_) {
+                      priceEdited = true;
+                      setSheetState(() {});
+                    },
+                  ),
                 ),
                 LotCaption(lots: lots, lotSize: lotSize),
                 if (estimated > 0) ...[

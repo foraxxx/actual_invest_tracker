@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../design/equal_height_row.dart';
 
 import '../design/tokens.dart';
 import '../services/home_widget_config.dart';
@@ -279,27 +280,27 @@ class _WidgetConstructorScreenState extends State<WidgetConstructorScreen> {
         color: context.isDark ? Colors.white.withOpacity(0.05) : Colors.black.withOpacity(0.05),
         borderRadius: BorderRadius.circular(12),
       ),
-      child: Row(
+      child: EqualHeightRow(
+        gap: 0,
         children: [
           for (final v in values)
-            Expanded(
-              child: GestureDetector(
-                onTap: () => onTap(v),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 160),
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: v == selected ? accent.withOpacity(0.22) : Colors.transparent,
-                    borderRadius: BorderRadius.circular(9),
-                  ),
-                  child: Text(
-                    label(v),
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: v == selected ? null : context.dim,
-                    ),
+            GestureDetector(
+              onTap: () => onTap(v),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: v == selected ? accent.withOpacity(0.22) : Colors.transparent,
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Text(
+                  label(v),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: v == selected ? null : context.dim,
                   ),
                 ),
               ),

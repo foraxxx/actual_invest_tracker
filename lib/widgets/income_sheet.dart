@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../design/equal_height_row.dart';
+import '../design/matched_fields.dart';
 import 'package:uuid/uuid.dart';
 
 import '../design/fields.dart';
@@ -159,29 +161,23 @@ Future<void> showAddIncomeSheet(
                 ),
               ),
               const SizedBox(height: 16),
-              Row(
+              EqualHeightRow(
+                gap: 10,
+                flexes: const [3, 2],
                 children: [
-                  Expanded(
-                    flex: 3,
-                    child: AppDateField(
-                      value: date,
-                      label: 'Дата поступления',
-                      lastDate: DateTime.now(),
-                      firstDate: DateTime(2010),
-                      onPicked: (d) => setSheetState(() => date = d),
-                    ),
+                  AppDateField(
+                    value: date,
+                    label: 'Дата поступления',
+                    lastDate: DateTime.now(),
+                    firstDate: DateTime(2010),
+                    onPicked: (d) => setSheetState(() => date = d),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    flex: 2,
-                    child: AppDropdown<String>(
-                      value: currency,
-                      label: 'Валюта',
-                      items: const ['RUB', 'USD', 'EUR', 'CNY']
-                          .map((c) => DropdownMenuItem(value: c, child: Text(c)))
-                          .toList(),
-                      onChanged: (v) => setSheetState(() => currency = v ?? 'RUB'),
-                    ),
+                  MatchedDropdown<String>(
+                    value: currency,
+                    label: 'Валюта',
+                    items:
+                        const ['RUB', 'USD', 'EUR', 'CNY'].map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
+                    onChanged: (v) => setSheetState(() => currency = v ?? 'RUB'),
                   ),
                 ],
               ),

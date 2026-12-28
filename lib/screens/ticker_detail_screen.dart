@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'dart:io';
 import 'package:flutter/material.dart';
+import '../design/equal_height_row.dart';
+import '../design/matched_fields.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:uuid/uuid.dart';
 import '../design/charts.dart';
@@ -678,21 +680,19 @@ class _TickerDetailScreenState extends State<TickerDetailScreen> {
       bottomNavigationBar: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-          child: Row(
+          child: EqualHeightRow(
+            gap: 10,
             children: [
-              Expanded(
-                child: GradientButton(
-                  label: 'Купить',
-                  onPressed: () => _quickTradeSheet(context, ticker, name, false),
-                ),
+              GradientButton(
+                maxLines: 3,
+                label: 'Купить',
+                onPressed: () => _quickTradeSheet(context, ticker, name, false),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: GradientButton(
-                  label: 'Продать',
-                  secondary: true,
-                  onPressed: () => _quickTradeSheet(context, ticker, name, true),
-                ),
+              GradientButton(
+                maxLines: 3,
+                label: 'Продать',
+                secondary: true,
+                onPressed: () => _quickTradeSheet(context, ticker, name, true),
               ),
             ],
           ),
@@ -1588,33 +1588,24 @@ class _TickerDetailScreenState extends State<TickerDetailScreen> {
                   isSell: isSell,
                 ),
                 const SizedBox(height: 12),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Expanded(
-                      flex: 5,
-                      child: LotStepper(
-                        controller: qtyCtrl,
-                        lotSize: lotSize,
-                        maxLots: maxSellLots,
-                        autofocus: true,
-                        onChanged: () => setSheetState(() {}),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      flex: 4,
-                      child: AppTextField(
-                        controller: priceCtrl,
-                        label: 'Цена за бумагу',
-                        number: true,
-                        onChanged: (_) {
-                          priceInput.userEdited();
-                          setSheetState(() {});
-                        },
-                      ),
-                    ),
-                  ],
+                LotPriceFields(
+                  lots: LotStepper(
+                    showLabel: false,
+                    controller: qtyCtrl,
+                    lotSize: lotSize,
+                    maxLots: maxSellLots,
+                    autofocus: true,
+                    onChanged: () => setSheetState(() {}),
+                  ),
+                  price: MatchedTextField(
+                    controller: priceCtrl,
+                    label: 'Цена за бумагу',
+                    number: true,
+                    onChanged: (_) {
+                      priceInput.userEdited();
+                      setSheetState(() {});
+                    },
+                  ),
                 ),
                 LotCaption(
                   lots: lots,
@@ -1623,27 +1614,22 @@ class _TickerDetailScreenState extends State<TickerDetailScreen> {
                   onAll: () => setSheetState(() => qtyCtrl.text = '$maxSellLots'),
                 ),
                 const SizedBox(height: 10),
-                Row(
+                EqualHeightRow(
+                  gap: 10,
+                  flexes: const [3, 2],
                   children: [
-                    Expanded(
-                      flex: 3,
-                      child: AppDateField(
-                        value: date,
-                        label: 'Дата',
-                        lastDate: DateTime.now(),
-                        firstDate: DateTime(2000),
-                        onPicked: (d) => setSheetState(() => date = d),
-                      ),
+                    AppDateField(
+                      value: date,
+                      label: 'Дата',
+                      lastDate: DateTime.now(),
+                      firstDate: DateTime(2000),
+                      onPicked: (d) => setSheetState(() => date = d),
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      flex: 2,
-                      child: AppTextField(
-                        controller: feeCtrl,
-                        label: 'Комиссия',
-                        number: true,
-                        onChanged: (_) => setSheetState(() {}),
-                      ),
+                    MatchedTextField(
+                      controller: feeCtrl,
+                      label: 'Комиссия',
+                      number: true,
+                      onChanged: (_) => setSheetState(() {}),
                     ),
                   ],
                 ),
