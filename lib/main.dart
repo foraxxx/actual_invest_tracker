@@ -32,6 +32,7 @@ import 'services/portfolio_history_service.dart';
 import 'services/price_history_cache.dart';
 import 'services/cbr_service.dart';
 import 'services/dividend_history_service.dart';
+import 'services/payout_forecast_service.dart';
 import 'services/home_widget_service.dart';
 import 'design/app_theme.dart';
 
@@ -81,6 +82,7 @@ void main() async {
   await CurrencyService.dropImplausiblePoints();
 
   // Автообновление котировок стартует, только если пользователь его включил.
+  PayoutForecastService.watchTrades();
   if (OnlineSettingsService.enabled) MoexSyncService.instance.start();
   AutoBackupService.attach();
   // Дивиденды, записанные без налога, сверяются с историей выплат.

@@ -210,8 +210,12 @@ class _TickerDetailScreenState extends State<TickerDetailScreen> {
       _payoutsLoading = true;
       _payoutsError = null;
     });
+    final isBond = _isBond;
+    if (isBond && _payouts.isEmpty) _payouts = PayoutForecastService.payoutsFor(widget.ticker);
     try {
-      final list = await MoexService.fetchPayouts(widget.ticker, isBond: _isBond);
+      final list = isBond
+          ? await PayoutForecastService.bondSchedule(widget.ticker, force: true)
+          : await MoexService.fetchPayouts(widget.ticker, isBond: false);
       if (!mounted) return;
       setState(() {
         _payouts = list;
@@ -341,7 +345,13 @@ class _TickerDetailScreenState extends State<TickerDetailScreen> {
   }) {
     final visible = expanded ? items : items.take(preview).toList();
     final hidden = items.length - visible.length;
-    final total = items.fold(0.0, (sum, p) => sum + p.amount);
+    final totals = <String, double>{};
+    for (final p in items) {
+      final currency = PayoutForecastService.payoutCurrency(p.currency);
+      totals[currency] = (totals[currency] ?? 0) + p.amount;
+    }
+    final totalText = totals.entries.map((e) =>
+        Fmt.price(e.value, currency: e.key == 'RUB' ? '₽' : e.key)).join(' + ');
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -358,10 +368,10 @@ class _TickerDetailScreenState extends State<TickerDetailScreen> {
               // показываем их только по облигациям, где важен весь график.
               if (showTotal) ...[
                 const SizedBox(width: 6),
-                Text(
-                  '${items.length} · ${Fmt.price(total)}',
+                Expanded(child: Text(
+                  '${items.length} · $totalText',
                   style: TextStyle(fontSize: 10.5, color: context.dim),
-                ),
+                )),
               ],
             ],
           ),

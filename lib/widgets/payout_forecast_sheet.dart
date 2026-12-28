@@ -7,6 +7,9 @@ import '../design/tokens.dart';
 import '../services/payout_calendar_service.dart';
 import '../services/payout_forecast_service.dart';
 import '../services/tax_service.dart';
+import '../services/currency_service.dart';
+import '../services/storage_service.dart';
+import '../services/dividend_history_service.dart';
 import 'payout_calendar.dart';
 
 const payoutForecastSubtitle = 'Прогноз выплат на следующие 12 месяцев';
@@ -63,7 +66,15 @@ class PayoutForecastBody extends StatelessWidget {
   const PayoutForecastBody({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: Listenable.merge([
+      PayoutForecastService.version, CurrencyService.version,
+      StorageService.dataVersion, DividendHistoryService.version, TaxService.version,
+    ]),
+    builder: (context, _) => _body(context),
+  );
+
+  Widget _body(BuildContext context) {
     final total = payoutForecastTotal();
     final value = AnalyticsService.currentPortfolioValueRub();
     final yieldPct = value > 0 ? total / value * 100 : 0.0;

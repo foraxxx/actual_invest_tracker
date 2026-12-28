@@ -118,8 +118,7 @@ class PayoutCalendarService {
   }
 
   /// Выплаты месяца по графику биржи: известные даты × нынешнее количество.
-  /// Если размер будущего купона ещё не объявлен (флоатер), берём последний
-  /// известный купон этой бумаги — так же считает прогноз стоимости.
+  /// Неизвестный размер будущего купона не выдаём за объявленную выплату.
   static Map<String, double> _scheduled(DateTime month) {
     final result = <String, double>{};
     for (final entry in AnalyticsService.currentHoldings().entries) {
@@ -129,16 +128,10 @@ class PayoutCalendarService {
           .where((p) => p.kind == 'Купон' || p.kind == 'Дивиденд')
           .toList()
         ..sort((a, b) => a.date.compareTo(b.date));
-      double lastCoupon = 0;
       for (final p in payouts) {
-        if (p.kind == 'Купон' && p.amount > 0 && p.date.isBefore(month)) lastCoupon = p.amount;
-        if (!p.dateKnown || p.date.year != month.year || p.date.month != month.month) continue;
-        final perUnit = p.amount > 0 ? p.amount : (p.kind == 'Купон' ? lastCoupon : 0.0);
-        if (perUnit <= 0) continue;
-        // Мосбиржа пишет рубль как SUR — переводим в понятный приложению код.
-        final raw = p.currency.toUpperCase();
-        final currency = (raw == 'SUR' || raw.isEmpty) ? 'RUB' : raw;
-        final rub = CurrencyService.toRub(perUnit * qty * PayoutForecastService.netFactorFor(p.kind), currency);
+        if (!p.dateKnown || p.amount <= 0 ||
+            p.date.year != month.year || p.date.month != month.month) continue;
+        final rub = PayoutForecastService.payoutRub(p) * qty * PayoutForecastService.netFactorFor(p.kind);
         result[entry.key] = (result[entry.key] ?? 0) + rub;
       }
     }

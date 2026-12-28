@@ -9,6 +9,8 @@ import '../design/page_tour.dart';
 import '../design/surfaces.dart';
 import '../design/tokens.dart';
 import '../services/analytics_service.dart';
+import '../services/asset_type_resolver.dart';
+import '../services/position_exposure.dart';
 import '../services/appearance_service.dart';
 import '../models/deposit.dart';
 import '../models/purchase.dart';
@@ -55,7 +57,14 @@ import 'ticker_detail_screen.dart';
 import 'wrapped_screen.dart';
 
 /// По какому признаку строится кольцевая диаграмма распределения.
-enum _AllocationMode { tickers, sectors }
+enum _AllocationMode {
+  tickers('По бумагам', 'Всего по бумагам'),
+  sectors('По секторам', 'Всего по секторам'),
+  currencies('По валютам', 'Всего по валютам');
+
+  final String label, centerLabel;
+  const _AllocationMode(this.label, this.centerLabel);
+}
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -214,7 +223,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           anchor: 'holdings',
           title: 'Состав портфеля',
           text: 'Позиции с долями и результатом по каждой. Ниже — распределение по секторам '
-              'и бумагам. Тап по позиции открывает карточку бумаги.',
+              'и бумагам, а также по валютам. Тап по позиции открывает карточку бумаги.',
         ),
       ],
       child: ValueListenableBuilder<int>(
@@ -494,6 +503,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final entries = holdings.entries.toList()..sort((a, b) => b.value.valueRub.compareTo(a.value.valueRub));
     final total = entries.fold(0.0, (s, e) => s + e.value.valueRub);
     final typeOf = _holdingTypes();
+    final exposure = <String, PositionExposure>{};
+    final snapshot = MoexSyncService.marketSnapshot.value;
+    for (final e in entries) {
+      final id = AssetTypeResolver.key(e.key);
+      final quote = snapshot[id];
+      final cached = OnlinePriceService.get(id);
+      final type = AssetTypeResolver.resolve(id, quote: quote, previous: typeOf[id]) ?? AssetType.other;
+      exposure[e.key] = PositionExposure.resolve(
+        type: type, ticker: id,
+        faceUnit: quote?.market == 'bonds' ? quote?.faceUnit : null,
+        cachedFaceUnit: cached?.bondFaceUnit,
+        quoteCurrency: quote?.tradingCurrency, cachedQuoteCurrency: cached?.tradingCurrency,
+        tradeCurrency: e.value.currency,
+      );
+    }
     final sectionsCollapsed = AppearanceService.collapsedGroups;
     // --- Финансовая цель и ИИС ---
     // Сразу после плиток: это «зачем» портфеля, а ниже — из чего он состоит.
@@ -554,16 +578,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
         : const <String>{};
     int tileIndex = 0;
     var anchorPlaced = false;
-    for (final type in _groupOrder) {
-      final group = entries.where((e) => (typeOf[e.key.toUpperCase()] ?? AssetType.other) == type).toList();
+    for (final section in HoldingSection.values) {
+      final group = entries.where((e) => exposure[e.key]?.section == section).toList();
       if (group.isEmpty) continue;
       final groupValue = group.fold(0.0, (s, e) => s + e.value.valueRub);
       final groupPnl = group.fold(0.0, (s, e) => s + e.value.pnlRub);
       final groupCost = group.fold(0.0, (s, e) => s + e.value.costBasisRub);
-      final isCollapsed = collapsed.contains(type.name);
+      final isCollapsed = collapsed.contains(section.name);
       final header = _groupHeader(
         context,
-        type: type,
+        section: section,
         count: group.length,
         value: groupValue,
         share: total <= 0 ? 0 : groupValue / total,
@@ -581,14 +605,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
           padding: const EdgeInsets.only(bottom: 8),
           child: FadeSlideIn.staggered(
             index: tileIndex++,
-            child: _holdingTile(context, e.key, e.value, total <= 0 ? 0 : e.value.valueRub / total),
+            child: _holdingTile(context, e.key, e.value, section.type, total <= 0 ? 0 : e.value.valueRub / total),
           ),
         ));
       }
     }
 
     // --- Распределение ---
-    final allocData = _alloc == _AllocationMode.sectors ? bySector : byTicker;
+    final allocData = switch (_alloc) {
+      _AllocationMode.tickers => byTicker,
+      _AllocationMode.sectors => bySector,
+      _AllocationMode.currencies => PositionExposure.totals(byTicker, exposure),
+    };
     if (allocData.isNotEmpty) {
       children.add(const SizedBox(height: 20));
       final allocCollapsed = sectionsCollapsed.contains(_secAlloc);
@@ -600,9 +628,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
         title: 'Распределение',
         subtitle: 'Доли текущих позиций',
         trailing: Text(
-          _alloc == _AllocationMode.sectors
-              ? '$allocCount ${Fmt.plural(allocCount, 'сектор', 'сектора', 'секторов')}'
-              : '$allocCount ${Fmt.papers(allocCount)}',
+          switch (_alloc) {
+            _AllocationMode.tickers => '$allocCount ${Fmt.papers(allocCount)}',
+            _AllocationMode.sectors => '$allocCount ${Fmt.plural(allocCount, 'сектор', 'сектора', 'секторов')}',
+            _AllocationMode.currencies => '$allocCount ${Fmt.plural(allocCount, 'группа', 'группы', 'групп')}',
+          },
           style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: context.dim),
         ),
         collapsed: allocCollapsed,
@@ -615,7 +645,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 scrollable: false,
                 values: _AllocationMode.values,
                 selected: _alloc,
-                labelOf: (m) => m == _AllocationMode.sectors ? 'По секторам' : 'По бумагам',
+                labelOf: (m) => m.label,
                 onChanged: (m) {
                   setState(() => _alloc = m);
                   AppearanceService.setAllocationTab(m.name);
@@ -626,8 +656,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
             DonutChart(
               data: allocData,
               valueFormatter: (v) => Fmt.money(v),
-              centerLabel: _alloc == _AllocationMode.sectors ? 'Всего по секторам' : 'Всего по бумагам',
+              centerLabel: _alloc.centerLabel,
             ),
+            if (_alloc == _AllocationMode.currencies)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  'У облигаций учитывается валюта номинала, у валютных пар — базовая валюта, '
+                  'у остальных бумаг — валюта котировки или сделки. Суммы показаны в рублях.',
+                  style: TextStyle(fontSize: 12, color: context.dim),
+                ),
+              ),
             const SizedBox(height: 4),
           ],
         ),
@@ -1276,12 +1315,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   /// Вторая строка в карточке бумаги — что показывать, выбирается в
   /// настройках оформления.
-  String _holdingSubtitle(String ticker, HoldingInfo h, double share) {
+  String _holdingSubtitle(AssetType type, HoldingInfo h, double share) {
     // Количество и текущая цена одной бумаги. Средняя цена покупки — в
     // карточке бумаги.
     return switch (AppearanceService.holdingSubtitle) {
       HoldingSubtitle.quantityAndPrice => '${Fmt.qty(h.qty)} шт · '
-          '${Fmt.price(h.displayPrice, type: _holdingTypes()[ticker.toUpperCase()] ?? AssetType.stock)}',
+          '${Fmt.price(h.displayPrice, type: type)}',
       HoldingSubtitle.share => '${(share * 100).toStringAsFixed(1)}% портфеля · ${Fmt.qty(h.qty)} шт',
       HoldingSubtitle.profitRub => '${Fmt.signedMoney(h.pnlRub)} · ${Fmt.qty(h.qty)} шт',
       HoldingSubtitle.profitPct => '${Fmt.pct(h.pnlPct)} · ${Fmt.qty(h.qty)} шт',
@@ -2209,31 +2248,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  /// Порядок групп в составе портфеля.
-  static const _groupOrder = [
-    AssetType.stock,
-    AssetType.bond,
-    AssetType.etf,
-    AssetType.currency,
-    AssetType.other,
-  ];
-
   /// Тип каждой бумаги — по последней сделке с ней.
   Map<String, AssetType> _holdingTypes() {
     final result = <String, AssetType>{};
     for (final p in StorageService.purchases) {
-      result[p.ticker.toUpperCase()] = p.type;
+      result[AssetTypeResolver.key(p.ticker)] = p.type;
     }
     return result;
   }
-
-  static String _groupTitle(AssetType type) => switch (type) {
-        AssetType.stock => 'Акции',
-        AssetType.bond => 'Облигации',
-        AssetType.etf => 'Фонды',
-        AssetType.currency => 'Валюта',
-        AssetType.other => 'Прочее',
-      };
 
   static Color _groupColor(AssetType type) => switch (type) {
         AssetType.stock => AppColors.info,
@@ -2247,7 +2269,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   /// сворачивания это карточка со стрелкой, нажатие по ней прячет бумаги.
   Widget _groupHeader(
     BuildContext context, {
-    required AssetType type,
+    required HoldingSection section,
     required int count,
     required double value,
     required double share,
@@ -2256,6 +2278,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     required bool collapsible,
     required bool collapsed,
   }) {
+    final type = section.type;
     final color = _groupColor(type);
     final money = Fmt.money(value);
     final pnlText = '${Fmt.signedMoney(pnlRub)} · ${Fmt.pct(pnlPct)}';
@@ -2278,7 +2301,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '${_groupTitle(type)} · $count',
+                '${section.title} · $count',
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
@@ -2320,7 +2343,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
         onTap: collapsible
             ? () async {
-                await AppearanceService.setGroupCollapsed(type.name, !collapsed);
+                await AppearanceService.setGroupCollapsed(section.name, !collapsed);
                 if (mounted) setState(() {});
               }
             : null,
@@ -2350,15 +2373,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
   /// Компактная: аватар поменьше и без звёздочки избранного (она есть в
   /// карточке бумаги) — иначе с мини-графиком рядом названию не хватало места.
   /// Доли бумаг здесь не показываются, они есть в «Распределении».
-  Widget _holdingTile(BuildContext context, String ticker, HoldingInfo h, double weight) =>
+  Widget _holdingTile(BuildContext context, String ticker, HoldingInfo h, AssetType type, double weight) =>
       // Суммы скрыты — в строке только проценты, и нажатие на них ничего
       // не переключает.
       ValueListenableBuilder<bool>(
         valueListenable: AppearanceService.revealed,
-        builder: (context, _, __) => _holdingTileBody(context, ticker, h, weight),
+        builder: (context, _, __) => _holdingTileBody(context, ticker, h, type, weight),
       );
 
-  Widget _holdingTileBody(BuildContext context, String ticker, HoldingInfo h, double weight) {
+  Widget _holdingTileBody(BuildContext context, String ticker, HoldingInfo h, AssetType type, double weight) {
     final hidden = AppearanceService.amountsHidden;
     final rub = _pnlUnitsRub && !hidden;
     final pnlColor = AppColors.pnl(h.pnlRub);
@@ -2391,7 +2414,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     const SizedBox(height: 2),
                     // Количество и цена. Изменение за сегодня — под мини-графиком.
                     Text(
-                      _holdingSubtitle(ticker, h, weight),
+                      _holdingSubtitle(type, h, weight),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 11.5, color: context.dim, fontWeight: FontWeight.w600),

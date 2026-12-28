@@ -16,6 +16,7 @@ import '../services/storage_service.dart';
 import '../services/moex_sync_service.dart';
 import '../services/online_price_service.dart';
 import '../services/plan_filter_service.dart';
+import '../services/plan_apply_service.dart';
 import '../widgets/security_picker_field.dart';
 import '../widgets/selected_security_card.dart';
 import '../widgets/ticker_avatar.dart';
@@ -176,13 +177,8 @@ class _PlansScreenState extends State<PlansScreen> {
 
 
 
-  /// Активный план, срок которого прошёл.
-  bool _planOverdue(Plan p) {
-    final d = p.targetDate;
-    if (d == null || p.status != PlanStatus.active) return false;
-    final now = DateTime.now();
-    return d.isBefore(DateTime(now.year, now.month, now.day));
-  }
+  /// Активный план с положительным остатком, срок которого прошёл.
+  bool _planOverdue(Plan p) => PlanApplyService.overdueRemaining(p) > 0;
 
   /// Группы по сроку: планы «к дате» — по дате, «на месяц» — по месяцу.
   /// Просроченные — отдельной группой в конце,
@@ -248,21 +244,15 @@ class _PlansScreenState extends State<PlansScreen> {
       case _StatusFilter.overdue:
         return _isOverdue(g);
       case _StatusFilter.pending:
-        // Ожидающие — активные, но ещё не просроченные: иначе просроченный
-        // план попадал бы сразу в два фильтра и «ожидающие» переставали
-        // отвечать на вопрос «что впереди».
-        return g.status == PlanStatus.active && !_isOverdue(g);
+        // Ожидающие — активные с ненулевым остатком и непросроченным сроком.
+        return g.plans.any((p) => p.status == PlanStatus.active &&
+            PlanApplyService.remaining(p) > 1e-9 && !_planOverdue(p));
       case _StatusFilter.done:
         return g.status == PlanStatus.done;
     }
   }
 
-  bool _isOverdue(_PlanGroup g) {
-    if (g.date == null) return false;
-    final now = DateTime.now();
-    return g.date!.isBefore(DateTime(now.year, now.month, now.day)) &&
-        g.status == PlanStatus.active;
-  }
+  bool _isOverdue(_PlanGroup g) => g.plans.any(_planOverdue);
 
   String _presetLabel(_DatePreset p) {
     switch (p) {
@@ -337,7 +327,7 @@ class _PlansScreenState extends State<PlansScreen> {
     // ровно 0%. Сумма берётся по средней цене засчитанных сделок — это факт.
     final purchasedMoney =
         periodPlans.fold(0.0, (s, p) => s + p.purchasedQuantity * p.purchasedAvgPrice);
-    final overdueCount = periodPlans.where(_planOverdue).length;
+    final overdue = PlanApplyService.overdueSummary(periodPlans);
 
     return PageTour(
       pageId: 'plans',
@@ -412,7 +402,9 @@ class _PlansScreenState extends State<PlansScreen> {
                                     byTicker: byTicker,
                                     purchasedMoney: purchasedMoney,
                                     count: periodPlans.length,
-                                    overdue: overdueCount,
+                                    overdue: overdue.quantity,
+                                    overdueTickers: overdue.tickerCount,
+                                    overduePlans: overdue.planCount,
                                   ),
                                 ),
                               // Просроченные — сверху, над ожидающими, свёрнутым блоком.
@@ -753,7 +745,9 @@ class _PlansScreenState extends State<PlansScreen> {
     required List<_TickerPlanSummary> byTicker,
     required double purchasedMoney,
     required int count,
-    required int overdue,
+    required double overdue,
+    required int overdueTickers,
+    required int overduePlans,
   }) {
     final progress = total <= 0 ? 0.0 : (purchasedMoney / total).clamp(0.0, 1.0);
     final left = math.max(0.0, total - purchasedMoney);
@@ -809,8 +803,8 @@ class _PlansScreenState extends State<PlansScreen> {
                     children: [
                       Expanded(
                         child: Text(
-                          '$count ${Fmt.purchases(count)}'
-                          '${overdue > 0 ? ' · просрочено $overdue' : ''} · по бумагам',
+                          '$count ${Fmt.plural(count, 'план', 'плана', 'планов')}'
+                          '${overdue > 0 ? '\nПросрочено: ${Fmt.qty(overdue)} шт · $overduePlans ${Fmt.plural(overduePlans, 'план', 'плана', 'планов')} · $overdueTickers ${Fmt.papers(overdueTickers)}' : ''}',
                           style: TextStyle(fontSize: 12.5, color: overdue > 0 ? AppColors.negative : context.dim),
                         ),
                       ),
@@ -1163,7 +1157,11 @@ class _PlansScreenState extends State<PlansScreen> {
     final uiKey = 'plansFold$section';
     final open = _isOpen(uiKey, byDefault: false);
     final count = groups.fold(0, (s, g) => s + g.plans.length);
-    final sum = groups.fold(0.0, (s, g) => s + g.totalEstimated);
+    final remaining = PlanApplyService.overdueSummary(groups.expand((g) => g.plans));
+    final summary = overdue
+        ? 'Просрочено · ${Fmt.qty(remaining.quantity)} шт · ${remaining.planCount} ${Fmt.plural(remaining.planCount, 'план', 'плана', 'планов')} · ${remaining.tickerCount} ${Fmt.papers(remaining.tickerCount)}'
+        : 'Выполнено · $count';
+    final sum = overdue ? remaining.estimatedCost : groups.fold(0.0, (s, g) => s + g.totalEstimated);
     final dot = overdue ? AppColors.negative : AppColors.positive;
     final bg = context.isDark ? AppColors.darkBg : AppColors.lightBg;
     return Padding(
@@ -1185,7 +1183,7 @@ class _PlansScreenState extends State<PlansScreen> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          '${overdue ? 'Просрочено' : 'Выполнено'} · $count',
+                          summary,
                           style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
                         ),
                       ),
@@ -1213,7 +1211,11 @@ class _PlansScreenState extends State<PlansScreen> {
   Widget _subGroup(String section, _PlanGroup g) {
     final foldKey = _foldKey(section, g);
     final open = _isOpen(foldKey);
-    final sum = g.totalEstimated;
+    final remaining = PlanApplyService.overdueSummary(g.plans);
+    final sum = section == _overdueKey ? remaining.estimatedCost : g.totalEstimated;
+    final countText = section == _overdueKey
+        ? '${Fmt.qty(remaining.quantity)} шт'
+        : '${g.plans.length}';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1230,7 +1232,7 @@ class _PlansScreenState extends State<PlansScreen> {
                   ),
                 ),
                 Text(
-                  '${g.plans.length}${sum > 0 ? ' · ${'≈ ${Fmt.money(sum)}'}' : ''}',
+                  '$countText${sum > 0 ? ' · ${'≈ ${Fmt.money(sum)}'}' : ''}',
                   style: TextStyle(fontSize: 12, color: context.dim),
                 ),
                 const SizedBox(width: 4),
@@ -1272,6 +1274,11 @@ class _PlansScreenState extends State<PlansScreen> {
     // план можно закрыть вручную.
     final spent = p.purchasedQuantity * p.purchasedAvgPrice;
     final budget = p.estimatedTotal;
+    // Просроченная строка показывает стоимость недокупленного количества
+    // по плановой цене. Бюджет и проверка доступности лота не меняются.
+    final displayBudget = overdue && p.targetPrice != null
+        ? PlanApplyService.overdueRemaining(p) * p.targetPrice!
+        : budget;
     final remainingBudget = budget != null ? (budget - spent) : null;
     final quote = MoexSyncService.marketSnapshot.value[p.ticker.toUpperCase()];
     final cached = OnlinePriceService.get(p.ticker);
@@ -1348,12 +1355,12 @@ class _PlansScreenState extends State<PlansScreen> {
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
-                        if (budget != null && budget > 0)
+                        if (displayBudget != null && displayBudget > 0)
                           HiddenAmount.forText(
-                            '≈ ${Fmt.money(budget)}',
+                            '${overdue ? 'ост. ' : ''}≈ ${Fmt.money(displayBudget)}',
                             fontSize: 15,
                             child: Text(
-                              '≈ ${Fmt.money(budget)}',
+                              '${overdue ? 'ост. ' : ''}≈ ${Fmt.money(displayBudget)}',
                               maxLines: 1,
                               softWrap: false,
                               style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),

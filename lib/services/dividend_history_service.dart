@@ -28,7 +28,18 @@ class DividendRecord {
   /// Оценка аналитиков, а не решение компании.
   final bool forecast;
 
-  const DividendRecord({required this.date, required this.amount, this.announced, this.forecast = false});
+  // MOEX supplied an actual registry cutoff, not an analytical estimate.
+  final bool confirmedByMoex;
+
+  const DividendRecord({required this.date, required this.amount, this.announced,
+      this.forecast = false, this.confirmedByMoex = false});
+
+  /// Old caches could contain a future estimate marked as actual, with neither
+  /// an announcement date nor independent exchange confirmation.
+  DividendRecord verifiedStatus() =>
+      isFuture && !forecast && announced == null && !confirmedByMoex
+          ? DividendRecord(date: date, amount: amount, forecast: true)
+          : this;
 
   static DateTime get _today {
     final n = DateTime.now();
@@ -38,7 +49,8 @@ class DividendRecord {
   bool get isFuture => date.isAfter(_today) || date.isAtSameMomentAs(_today);
 
   /// Объявлена компанией и ещё не выплачена.
-  bool get isAnnounced => !forecast && isFuture;
+  bool get isAnnounced => !forecast && isFuture &&
+      (announced != null || confirmedByMoex);
 
   int get dayKey => date.year * 10000 + date.month * 100 + date.day;
 
@@ -47,6 +59,7 @@ class DividendRecord {
         amount,
         announced == null ? 0 : announced!.year * 10000 + announced!.month * 100 + announced!.day,
         forecast ? 1 : 0,
+        confirmedByMoex ? 1 : 0,
       ];
 
   static DateTime _fromKey(int k) => DateTime(k ~/ 10000, k ~/ 100 % 100, k % 100);
@@ -62,7 +75,8 @@ class DividendRecord {
       amount: a,
       announced: ann > 0 ? _fromKey(ann) : null,
       forecast: raw.length > 3 && raw[3] == 1,
-    );
+      confirmedByMoex: raw.length > 4 && raw[4] == 1,
+    ).verifiedStatus();
   }
 }
 
@@ -244,7 +258,9 @@ class DividendHistoryService {
     final old = of(ticker);
     final fromMoex = [
       for (final p in moex)
-        if (p.kind == 'Дивиденд' && p.dateKnown && p.amount > 0) DividendRecord(date: p.date, amount: p.amount),
+        if (p.kind == 'Дивиденд' && p.dateKnown && p.amount > 0 &&
+            p.extra != forecastMark)
+          DividendRecord(date: p.date, amount: p.amount, confirmedByMoex: true),
     ];
     if (!OnlineSettingsService.enabled || (!force && _freshToday(old) && old?.error == null)) {
       if (fromMoex.isEmpty) return old;
@@ -416,23 +432,31 @@ class DividendHistoryService {
     List<DividendRecord> fresh, {
     required bool replaceForecasts,
   }) {
+    final verifiedOld = old.map((r) => r.verifiedStatus()).toList();
+    final verifiedFresh = fresh.map((r) => r.verifiedStatus()).toList();
     final actual = <int, DividendRecord>{
-      for (final r in old)
+      for (final r in verifiedOld)
         if (!r.forecast) r.dayKey: r,
     };
-    for (final r in fresh) {
+    for (final r in verifiedFresh) {
       if (r.forecast) continue;
       final prev = actual[r.dayKey];
       actual[r.dayKey] = DividendRecord(
         date: r.date,
         amount: r.amount,
         announced: r.announced ?? prev?.announced,
+        confirmedByMoex: r.confirmedByMoex || (prev?.confirmedByMoex ?? false),
       );
     }
-    final forecasts = [
-      for (final r in (replaceForecasts ? fresh : old))
-        if (r.forecast) r,
-    ];
+    final forecasts = <int, DividendRecord>{
+      // When the source is unavailable keep existing estimates, including old
+      // unconfirmed records, but never let them masquerade as announcements.
+      if (!replaceForecasts)
+        for (final r in verifiedOld)
+          if (r.forecast) r.dayKey: r,
+      for (final r in verifiedFresh)
+        if (r.forecast) r.dayKey: r,
+    }.values;
     final today = DateTime.now();
     final start = DateTime(today.year, today.month, today.day);
     final keptForecasts = forecasts.where((f) {
@@ -485,11 +509,13 @@ class DividendHistoryService {
         final date = _parseDate(row[dateCol]);
         final amount = _parseAmount(row[amountCol]);
         if (date == null || amount == null || amount <= 0) continue;
-        final forecast = row[dateCol].toLowerCase().contains('прогноз');
+        final announced = annCol >= 0 && row.length > annCol ? _parseDate(row[annCol]) : null;
+        final forecast = row[dateCol].toLowerCase().contains('прогноз') ||
+            (announced == null && !date.isBefore(DividendRecord._today));
         result.add(DividendRecord(
           date: date,
           amount: amount,
-          announced: annCol >= 0 && row.length > annCol ? _parseDate(row[annCol]) : null,
+          announced: announced,
           forecast: forecast,
         ));
       }

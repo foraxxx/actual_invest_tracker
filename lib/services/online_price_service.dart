@@ -12,6 +12,9 @@ class OnlinePrice {
   final String shortName;
   final String board;
   final int lotSize;
+  // Необязательные метаданные: старый кэш говорит о цене, но не о валюте.
+  final String? bondFaceUnit;
+  final String? tradingCurrency;
 
   /// Закрытие прошлого торгового дня — для изменения «за сегодня».
   final double? prevClose;
@@ -22,6 +25,8 @@ class OnlinePrice {
     required this.shortName,
     required this.board,
     this.lotSize = 1,
+    this.bondFaceUnit,
+    this.tradingCurrency,
     this.prevClose,
   });
 
@@ -32,6 +37,8 @@ class OnlinePrice {
         'n': shortName,
         'b': board,
         'l': lotSize,
+        if (bondFaceUnit != null) 'faceUnit': bondFaceUnit,
+        if (tradingCurrency != null) 'tradingCurrency': tradingCurrency,
         if (prevClose != null) 'c': prevClose,
       };
 
@@ -47,6 +54,8 @@ class OnlinePrice {
       fetchedAt: t,
       shortName: '${j['n'] ?? ''}',
       board: '${j['b'] ?? ''}',
+      bondFaceUnit: j['faceUnit'] as String?,
+      tradingCurrency: j['tradingCurrency'] as String?,
       lotSize: ((j['l'] as num?)?.round() ?? 1).clamp(1, 1000000).toInt(),
       prevClose: (j['c'] as num?)?.toDouble(),
     );
@@ -100,11 +109,17 @@ class OnlinePriceService {
     if (quotes.isEmpty) return;
     final entries = <String, String>{};
     quotes.forEach((ticker, q) {
+      final face = q.market == 'bonds' ? q.faceUnit.trim() : '';
+      final currency = q.tradingCurrency?.trim() ?? '';
+      // На неполный ответ не меняем уже известные метаданные этой бумаги.
+      final old = (q.isBond && face.isEmpty) || currency.isEmpty ? get(ticker) : null;
       entries[ticker.toUpperCase()] = jsonEncode(OnlinePrice(
         price: q.price,
         fetchedAt: q.fetchedAt,
         shortName: q.shortName,
         board: q.board,
+        bondFaceUnit: q.isBond ? (face.isNotEmpty ? face : old?.bondFaceUnit) : null,
+        tradingCurrency: currency.isNotEmpty ? currency : old?.tradingCurrency,
         lotSize: q.lotSize,
         prevClose: q.prevClose,
       ).toJson());

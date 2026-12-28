@@ -38,6 +38,9 @@ class MoexQuote {
   /// хотя торгуется бумага в рублях.
   final String faceUnit;
 
+  /// Валюта котировки из CURRENCYID; не является валютой номинала облигации.
+  final String? tradingCurrency;
+
   /// Дата погашения облигации.
   final DateTime? matDate;
 
@@ -78,6 +81,7 @@ class MoexQuote {
     this.isin = '',
     this.faceValue,
     this.faceUnit = 'SUR',
+    this.tradingCurrency,
     this.matDate,
     this.turnover = 0,
     this.yieldPct,
@@ -450,6 +454,7 @@ class MoexService {
         isin: (sec['ISIN'] as String?) ?? '',
         faceValue: faceValue,
         faceUnit: unit,
+        tradingCurrency: sec['CURRENCYID']?.toString(),
         matDate: DateTime.tryParse('${sec['MATDATE']}'),
         turnover: _toDouble(md['VALTODAY']) ?? 0,
         yieldPct: _toDouble(md['YIELD']),

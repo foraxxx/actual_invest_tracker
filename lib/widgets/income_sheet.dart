@@ -43,7 +43,7 @@ ExpectedPayout? expectedPayoutFor(String ticker, DateTime paid, {required bool i
       final diff = paid.difference(p.date).inDays.abs();
       if (diff > 10) continue;
       if (best == null || diff < paid.difference(best.date).inDays.abs()) {
-        best = MoexPayoutLike(p.date, p.amount);
+        best = MoexPayoutLike(p.date, PayoutForecastService.payoutRub(p, date: p.date));
       }
     }
     if (best == null) return null;

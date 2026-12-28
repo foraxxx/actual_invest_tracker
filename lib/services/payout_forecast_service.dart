@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -5,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../models/plan.dart';
 import '../models/purchase.dart';
 import 'analytics_service.dart';
+import 'asset_type_resolver.dart';
 import 'tax_service.dart';
 import 'currency_service.dart';
 import 'dividend_history_service.dart';
@@ -34,12 +36,92 @@ class PayoutForecastService {
   static final Map<String, DateTime> _loadedAt = {};
 
   static bool get hasData => _payouts.isNotEmpty;
+  static final _bondInFlight = <String, Future<List<MoexPayout>>>{};
+  static final _bondAttemptAt = <String, DateTime>{};
+  static int _generation = 0;
+  static bool _watching = false;
+  static bool _forceAgain = false;
+
+  /// Updated even when the dashboard is not mounted (purchase, restore, switch).
+  static void watchTrades() {
+    if (_watching) return;
+    _watching = true;
+    StorageService.dataVersion.addListener(() => unawaited(refresh()));
+  }
 
   static List<MoexPayout> payoutsFor(String ticker) {
-    final loaded = _payouts[ticker];
-    if (loaded != null) return loaded;
-    // До первой загрузки — сохранённая на телефоне история дивидендов.
-    return DividendHistoryService.of(ticker) == null ? const [] : DividendHistoryService.asPayouts(ticker);
+    final id = AssetTypeResolver.key(ticker);
+    final type = AssetTypeResolver.resolve(id);
+    final isBond = type == AssetType.bond || _loadedAsBond[id] == true;
+    if (isBond) return _loadedAsBond[id] == true ? _payouts[id] ?? const [] : const [];
+    // The card can refresh dividend history independently of the portfolio.
+    // Always use its current classification, not a stale copied forecast flag.
+    if (DividendHistoryService.of(id) != null) return DividendHistoryService.asPayouts(id);
+    return _payouts[id] ?? const [];
+  }
+
+  /// The bond's card, the forecast, calendar and widgets all consume one
+  /// schedule. Coalesce concurrent requests by exact normalized SECID.
+  /// Empty/incomplete exchange replies remain retryable and never wipe an
+  /// existing schedule. Do not invent amounts for coupons the issuer hasn't set.
+  static Future<List<MoexPayout>> bondSchedule(String ticker, {
+    bool force = false,
+    Future<List<MoexPayout>> Function(String)? fetch,
+  }) async {
+    final id = AssetTypeResolver.key(ticker);
+    if (id.isEmpty) return const [];
+    final running = _bondInFlight[id];
+    if (running != null) return running;
+    final old = _loadedAsBond[id] == true ? _payouts[id] ?? const <MoexPayout>[] : const <MoexPayout>[];
+    final now = DateTime.now();
+    final last = _loadedAt[id];
+    if (!force && old.isNotEmpty && last != null &&
+        now.difference(last) < const Duration(hours: 24)) return old;
+    final attempt = _bondAttemptAt[id];
+    if (!force && attempt != null && now.difference(attempt) < const Duration(minutes: 2)) return old;
+
+    final generation = _generation;
+    _bondAttemptAt[id] = now;
+    final request = () async {
+      final rows = await (fetch?.call(id) ?? MoexService.fetchPayouts(id, isBond: true));
+      final result = rows.where((p) => p.kind == 'Купон' || p.kind == 'Погашение номинала').toList()
+        ..sort((a,b) => b.date.compareTo(a.date));
+      if (_generation != generation) return result;
+      if (result.isEmpty) {
+        _loadedAt.remove(id);
+        return old;
+      }
+      // A successful positive schedule is authoritative, including date
+      // changes. Never concatenate old and new dates (double-count risk).
+      // A response without any usable coupon amounts must not destroy the
+      // previously working schedule; it remains retryable.
+      if (old.any((p) => p.kind == 'Купон' && p.amount > 0) &&
+          !result.any((p) => p.kind == 'Купон' && p.amount > 0)) {
+        _loadedAt.remove(id);
+        return old;
+      }
+      _payouts[id] = List.unmodifiable(result);
+      _loadedAsBond[id] = true;
+      final complete = result.any((p) =>
+          p.kind == 'Купон' && p.amount > 0 && !p.date.isBefore(now)) &&
+          !result.any((p) => p.kind == 'Купон' && p.amount <= 0 && !p.date.isBefore(now));
+      if (complete) {
+        _loadedAt[id] = now;
+      } else {
+        _loadedAt.remove(id);
+      }
+      version.value++;
+      return _payouts[id]!;
+    }();
+    _bondInFlight[id] = request;
+    try {
+      return await request;
+    } catch (_) {
+      if (_generation == generation) _loadedAt.remove(id);
+      rethrow;
+    } finally {
+      if (identical(_bondInFlight[id], request)) _bondInFlight.remove(id);
+    }
   }
 
   /// Загружает графики выплат для бумаг портфеля и для облигаций из активных
@@ -50,36 +132,50 @@ class PayoutForecastService {
   /// посчитать ни купоны, ни погашение. Эти записи лежат в том же кэше, но
   /// прогноз выплат на главной их не видит — он обходит только позиции.
   static Future<void> refresh({bool force = false}) async {
-    if (!OnlineSettingsService.enabled || loading.value) return;
+    if (!OnlineSettingsService.enabled) return;
+    if (loading.value) {
+      _forceAgain = _forceAgain || force;
+      return;
+    }
+    final startTrades = StorageService.dataVersion.value;
     loading.value = true;
     try {
       final holdings = AnalyticsService.currentHoldings();
       final snapshot = MoexSyncService.marketSnapshot.value;
       final planBonds = <String>{
         for (final plan in StorageService.plans)
-          if (plan.status == PlanStatus.active && plan.type == AssetType.bond) plan.ticker.toUpperCase(),
+          if (plan.status == PlanStatus.active && plan.type == AssetType.bond) AssetTypeResolver.key(plan.ticker),
       };
       final portfolioBonds = <String>{
         for (final trade in StorageService.purchases)
-          if (trade.type == AssetType.bond) trade.ticker.toUpperCase(),
+          if (trade.type == AssetType.bond) AssetTypeResolver.key(trade.ticker),
         ...planBonds,
       };
       final portfolioStocks = <String>{
         for (final trade in StorageService.purchases)
-          if (trade.type == AssetType.stock) trade.ticker.toUpperCase(),
+          if (trade.type == AssetType.stock) AssetTypeResolver.key(trade.ticker),
       };
-      final heldUpper = {for (final t in holdings.keys) t.toUpperCase()};
+      final heldUpper = {for (final t in holdings.keys) AssetTypeResolver.key(t)};
       final tickers = <String>[
         ...holdings.keys,
         for (final t in planBonds)
           if (!heldUpper.contains(t)) t,
       ];
-      for (final ticker in tickers) {
-        final upper = ticker.toUpperCase();
+      for (final ticker in tickers.map(AssetTypeResolver.key).toSet()) {
+        final upper = ticker;
         // Тип бумаги известен из сделки ещё до первой загрузки котировок.
         // Снимок MOEX остаётся дополнительным источником для старых данных,
         // где тип мог быть указан неверно.
-        final isBond = portfolioBonds.contains(upper) || snapshot[upper]?.isBond == true;
+        final isBond = portfolioBonds.contains(upper) || snapshot[upper]?.isBond == true ||
+            AssetTypeResolver.resolve(upper) == AssetType.bond;
+        if (isBond) {
+          try {
+            await bondSchedule(ticker, force: force);
+          } catch (_) {
+            // Keep the last confirmed schedule; retry on the next cycle.
+          }
+          continue;
+        }
         final loadedAsBond = _loadedAsBond[ticker];
         final loadedAt = _loadedAt[ticker];
         final fresh = loadedAt != null &&
@@ -100,33 +196,43 @@ class PayoutForecastService {
           } catch (_) {
             // Сбой одной бумаги не должен останавливать обновление остальных.
           }
+          if (_loadedAsBond[ticker] == true || AssetTypeResolver.resolve(ticker) == AssetType.bond) continue;
           _payouts[ticker] = DividendHistoryService.asPayouts(ticker);
           _loadedAsBond[ticker] = false;
           _loadedAt[ticker] = DateTime.now();
           continue;
         }
         try {
-          _payouts[ticker] = await MoexService.fetchPayouts(
-            ticker,
-            isBond: isBond,
-          );
-          _loadedAsBond[ticker] = isBond;
+          final rows = await MoexService.fetchPayouts(ticker, isBond: false);
+          if (_loadedAsBond[ticker] == true || AssetTypeResolver.resolve(ticker) == AssetType.bond) continue;
+          _payouts[ticker] = rows;
+          _loadedAsBond[ticker] = false;
           _loadedAt[ticker] = DateTime.now();
         } catch (_) {
           // Ошибку сети не кэшируем как «выплат нет»: следующий цикл
           // синхронизации должен снова попробовать получить весь календарь.
-          _payouts.remove(ticker);
-          _loadedAsBond.remove(ticker);
-          _loadedAt.remove(ticker);
+          if (_loadedAsBond[ticker] != true) {
+            _payouts.remove(ticker);
+            _loadedAsBond.remove(ticker);
+            _loadedAt.remove(ticker);
+          }
         }
       }
       version.value++;
     } finally {
       loading.value = false;
+      final forceAgain = _forceAgain;
+      _forceAgain = false;
+      if (forceAgain || startTrades != StorageService.dataVersion.value) {
+        unawaited(refresh(force: forceAgain));
+      }
     }
   }
 
   static void clear() {
+    _generation++;
+    _bondInFlight.clear();
+    _bondAttemptAt.clear();
     _payouts.clear();
     _loadedAsBond.clear();
     _loadedAt.clear();
@@ -150,21 +256,27 @@ class PayoutForecastService {
     }
   }
 
-  static ({double rub, String source}) forecastForTicker(String ticker) {
+  static ({double rub, String source}) forecastForTicker(String ticker, {DateTime? from}) {
     final holding = AnalyticsService.currentHoldings()[ticker];
     if (holding == null || holding.qty <= 0) return (rub: 0, source: 'нет позиции');
 
     final list = payoutsFor(ticker);
     final coupons = list.where((p) => p.kind == 'Купон').toList();
 
-    final perUnit = coupons.isNotEmpty
-        ? _bondPerUnit(coupons)
-        : _sharePerUnit(list.where((p) => p.kind == 'Дивиденд').toList());
+    final isBond = coupons.isNotEmpty || AssetTypeResolver.resolve(ticker) == AssetType.bond ||
+        _loadedAsBond[AssetTypeResolver.key(ticker)] == true;
+    final perUnit = isBond
+        ? bondPerUnitRub(coupons, from: from)
+        : _sharePerUnit([
+            for (final p in list.where((p) => p.kind == 'Дивиденд'))
+              MoexPayout(date: p.date, amount: payoutRub(p), currency: 'RUB',
+                kind: p.kind, extra: p.extra, dateKnown: p.dateKnown),
+          ], from: from);
 
     if (perUnit.value > 0) {
-      final currency = _payoutCurrency(list);
-      // Умножаем на количество бумаг, которое есть сейчас, а не на прошлое.
-      return (rub: CurrencyService.toRub(perUnit.value * holding.qty * (coupons.isEmpty ? netFactor : 1), currency), source: perUnit.source);
+      // Convert each payment separately before summing, then apply the actual
+      // quantity. The first entry may be amortization in another currency.
+      return (rub: perUnit.value * holding.qty * (isBond ? 1 : netFactor), source: perUnit.source);
     }
 
     // Запасной вариант — только когда биржевой истории по бумаге нет вообще
@@ -182,9 +294,13 @@ class PayoutForecastService {
   /// определяем, сколько их в году, и берём годовую сумму — иначе бумага с
   /// полугодовым купоном выглядела бы вдвое доходнее квартальной при равном
   /// размере выплаты.
-  static ({double value, String source}) _bondPerUnit(List<MoexPayout> coupons) {
-    final sorted = coupons.toList()..sort((a, b) => a.date.compareTo(b.date));
-    final now = DateTime.now();
+  @visibleForTesting
+  static ({double value, String source}) bondPerUnitRub(List<MoexPayout> coupons, {
+    DateTime? from, double Function(double, String)? convert,
+  }) {
+    final sorted = coupons.where((c) => c.kind == 'Купон' && c.dateKnown).toList()
+      ..sort((a, b) => a.date.compareTo(b.date));
+    final now = from ?? DateTime.now();
     final firstMonth = DateTime(now.year, now.month + 1);
     final horizon = DateTime(firstMonth.year, firstMonth.month + 12);
     final upcoming = sorted.where((c) => !c.date.isBefore(firstMonth)).toList();
@@ -192,8 +308,7 @@ class PayoutForecastService {
 
     final withinYear = upcoming.where((c) => c.date.isBefore(horizon)).toList();
 
-    // Если известный график заканчивается раньше горизонта (погашение или
-    // биржа отдала не весь график), достраиваем год по периодичности.
+    // Периодичность нужна только для подписи; неизвестные суммы не выдумываем.
     final gaps = <int>[];
     for (int i = 1; i < sorted.length; i++) {
       final days = sorted[i].date.difference(sorted[i - 1].date).inDays;
@@ -202,14 +317,8 @@ class PayoutForecastService {
     final medianGap = gaps.isEmpty ? 182 : (gaps..sort())[gaps.length ~/ 2];
     final perYear = (365 / medianGap).clamp(1.0, 12.0);
 
-    final lastCoupon = upcoming.first.amount;
-    final scheduled = withinYear.fold(0.0, (sum, c) => sum + c.amount);
-    final byPeriodicity = lastCoupon * perYear;
-
-    // Погашение внутри года — дальше купонов не будет, берём фактический
-    // график. В остальных случаях — расчёт по периодичности.
-    final matures = upcoming.last.date.isBefore(horizon);
-    final value = matures ? scheduled : (scheduled > 0 ? scheduled : byPeriodicity);
+    final value = withinYear.where((c) => c.amount > 0).fold(0.0,
+      (sum, c) => sum + (convert?.call(c.amount, payoutCurrency(c.currency)) ?? payoutRub(c)));
 
     final perYearLabel = perYear >= 11
         ? 'ежемесячно'
@@ -233,9 +342,9 @@ class PayoutForecastService {
   /// бумаги с выплатами 25 → 33 → 34 среднее равно 30, хотя следующая выплата
   /// заведомо больше последней. Теперь считается темп роста и переносится
   /// вперёд.
-  static ({double value, String source}) _sharePerUnit(List<MoexPayout> dividends) {
+  static ({double value, String source}) _sharePerUnit(List<MoexPayout> dividends, {DateTime? from}) {
     if (dividends.isEmpty) return (value: 0, source: '');
-    final now = DateTime.now();
+    final now = from ?? DateTime.now();
     final firstMonth = DateTime(now.year, now.month + 1);
     final horizon = DateTime(firstMonth.year, firstMonth.month + 12);
 
@@ -345,11 +454,13 @@ class PayoutForecastService {
     return (value: value, source: source);
   }
 
-  static String _payoutCurrency(List<MoexPayout> list) {
-    if (list.isEmpty) return 'RUB';
-    final raw = list.first.currency.toUpperCase();
+  static String payoutCurrency(String currency) {
+    final raw = currency.trim().toUpperCase();
     return (raw == 'SUR' || raw.isEmpty) ? 'RUB' : raw;
   }
+
+  static double payoutRub(MoexPayout payout, {DateTime? date}) =>
+      CurrencyService.toRub(payout.amount, payoutCurrency(payout.currency), date: date);
 
   /// Купоны в прогнозе на 12 месяцев (они приходят целиком, без налога).
   static double couponForecastTotal() => Memo.get('couponForecast', () {
@@ -421,10 +532,12 @@ class PayoutForecastService {
     };
     final holdings = AnalyticsService.currentHoldings();
 
+    double expected = 0;
     for (final entry in holdings.entries) {
       final ticker = entry.key;
-      final annual = forecastForTicker(ticker).rub;
+      final annual = forecastForTicker(ticker, from: now).rub;
       if (annual <= 0) continue;
+      expected += annual;
 
       final weights = List<double>.filled(months.length, 0);
       final payouts = payoutsFor(ticker);
@@ -439,7 +552,7 @@ class PayoutForecastService {
           continue;
         }
         final index = _monthIndex(months, payout.date);
-        if (index >= 0) weights[index] += payout.amount;
+        if (index >= 0) weights[index] += payoutRub(payout);
       }
 
       // Если будущих дат пока нет, переносим в прогноз привычные месяцы
@@ -455,7 +568,7 @@ class PayoutForecastService {
             continue;
           }
           final index = months.indexWhere((month) => month.month == payout.date.month);
-          if (index >= 0) weights[index] += payout.amount;
+          if (index >= 0) weights[index] += payoutRub(payout);
         }
       }
 
@@ -472,7 +585,7 @@ class PayoutForecastService {
             continue;
           }
           final index = months.indexWhere((month) => month.month == income.date.month);
-          if (index >= 0) weights[index] += income.amountNet;
+          if (index >= 0) weights[index] += CurrencyService.toRub(income.amountNet, income.currency, date: income.date);
         }
       }
 
@@ -493,7 +606,6 @@ class PayoutForecastService {
 
     // Устраняем погрешность double, чтобы сумма столбцов и значение карточки
     // были буквально одним и тем же числом.
-    final expected = portfolioForecast().total;
     final actual = result.values.fold(0.0, (sum, value) => sum + value);
     if (expected > 0 && result.isNotEmpty) {
       final lastNonZero = result.keys.toList().lastWhere(
@@ -563,11 +675,10 @@ class PayoutForecastService {
     for (final entry in AnalyticsService.currentHoldings().entries) {
       final holding = entry.value;
       if (holding.qty <= 0) continue;
-      final list = _payouts[entry.key] ?? const <MoexPayout>[];
-      final currency = _payoutCurrency(list);
+      final list = payoutsFor(entry.key);
       for (final payout in list) {
         if (!isRestOfMonth(payout, now)) continue;
-        final rub = CurrencyService.toRub(payout.amount * holding.qty * netFactorFor(payout.kind), currency);
+        final rub = payoutRub(payout) * holding.qty * netFactorFor(payout.kind);
         total += rub;
         byTicker[entry.key] = (byTicker[entry.key] ?? 0) + rub;
         count++;

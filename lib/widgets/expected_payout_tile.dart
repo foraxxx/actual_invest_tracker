@@ -77,14 +77,14 @@ class ExpectedPayoutTile extends StatelessWidget {
       final atDay = DateTime(c.date.year, c.date.month, c.date.day, 23, 59, 59);
       final units = AnalyticsService.holdingsAt(date: atDay)[ticker]?.qty ?? 0;
       if (units > 0) {
-        return (ExpectedPayout(perUnit: c.amount, units: units, date: c.date, isBond: true), true);
+        return (ExpectedPayout(perUnit: PayoutForecastService.payoutRub(c, date: c.date), units: units, date: c.date, isBond: true), true);
       }
       break;
     }
     for (final c in coupons) {
       if (c.date.isBefore(day)) continue;
       final units = AnalyticsService.currentHoldings()[ticker]?.qty ?? 0;
-      return (ExpectedPayout(perUnit: c.amount, units: units, date: c.date, isBond: true), false);
+      return (ExpectedPayout(perUnit: PayoutForecastService.payoutRub(c), units: units, date: c.date, isBond: true), false);
     }
     return null;
   }
