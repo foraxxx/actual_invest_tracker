@@ -72,7 +72,7 @@ class _PayoutYieldSheetState extends State<_PayoutYieldSheet> {
             const SizedBox(height: 8),
             // Главное — сколько денег пришло; проценты — плитками ниже.
             AppCard(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -87,20 +87,7 @@ class _PayoutYieldSheetState extends State<_PayoutYieldSheet> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _mini(context, 'к цене покупки', s.toCost == null ? '—' : yieldPct(s.toCost!),
-                            color: AppColors.positive),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(child: _mini(context, 'к текущей', s.toValue == null ? '—' : yieldPct(s.toValue!))),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: _mini(context, 'за ${s.lastYearNumber}', s.lastYear == null ? '—' : yieldPct(s.lastYear!)),
-                      ),
-                    ],
-                  ),
+                  PayoutYieldMetrics(summary: s),
                 ],
               ),
             ),
@@ -117,7 +104,7 @@ class _PayoutYieldSheetState extends State<_PayoutYieldSheet> {
             if (years.isNotEmpty) ...[
               _caption(context, 'ПО ГОДАМ, ₽'),
               AppCard(
-                padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
+                padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -153,7 +140,11 @@ class _PayoutYieldSheetState extends State<_PayoutYieldSheet> {
                       padding: const EdgeInsets.symmetric(vertical: 14),
                       child: Text('Выплат за 12 месяцев пока нет', style: TextStyle(color: context.dim)),
                     ),
-                  for (final r in rows) _row(context, r, maxYield),
+                  for (final r in rows)
+                    PayoutYieldPositionRow(
+                      row: r, maxYield: maxYield, name: PayoutCalendarService.nameOf(r.ticker),
+                      avatar: TickerAvatar(ticker: r.ticker, size: 34, glow: false),
+                    ),
                   if (!_all && s.rows.length > 6)
                     Align(
                       alignment: Alignment.centerLeft,
@@ -201,84 +192,171 @@ class _PayoutYieldSheetState extends State<_PayoutYieldSheet> {
   }
 
   Widget _caption(BuildContext context, String t) => Padding(
-        padding: const EdgeInsets.fromLTRB(4, 18, 4, 8),
+        padding: const EdgeInsets.only(top: 18, bottom: 8),
         child: Text(t, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.5, color: context.dim)),
       );
 
-  Widget _mini(BuildContext context, String label, String value, {Color? color}) => Container(
-        padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
+}
+
+/// Three equal cards, with space for two complete label lines in every card.
+class PayoutYieldMetrics extends StatelessWidget {
+  final PayoutYieldSummary summary;
+
+  const PayoutYieldMetrics({super.key, required this.summary});
+
+  @override
+  Widget build(BuildContext context) => Row(
+        children: [
+          Expanded(child: _mini(context, 'cost', 'К цене\nпокупки',
+              summary.toCost == null ? '—' : yieldPct(summary.toCost!),
+              color: AppColors.positive)),
+          const SizedBox(width: 6),
+          Expanded(child: _mini(context, 'value', 'К текущей\nцене',
+              summary.toValue == null ? '—' : yieldPct(summary.toValue!))),
+          const SizedBox(width: 6),
+          Expanded(child: _mini(context, 'year', 'За\n${summary.lastYearNumber}',
+              summary.lastYear == null ? '—' : yieldPct(summary.lastYear!))),
+        ],
+      );
+
+  Widget _mini(BuildContext context, String key, String label, String value, {Color? color}) {
+    final scaler = MediaQuery.textScalerOf(context);
+    return LayoutBuilder(builder: (context, box) {
+      final horizontal = box.maxWidth < 76 ? 5.0 : 9.0;
+      return Container(
+        key: ValueKey('payout-yield-metric-$key'),
+        padding: EdgeInsets.symmetric(horizontal: horizontal, vertical: 9),
         decoration: BoxDecoration(
           color: context.isDark ? Colors.white.withOpacity(0.04) : AppColors.lightSurfaceHigh,
           borderRadius: AppRadius.all(AppRadius.sm),
         ),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: context.dim)),
-            const SizedBox(height: 2),
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Text(value, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: color)),
+            SizedBox(
+              height: scaler.scale(11) * 2.4,
+              child: FittedBox(
+                alignment: Alignment.centerLeft,
+                fit: BoxFit.scaleDown,
+                child: Text(label, maxLines: 2, softWrap: false,
+                    style: TextStyle(fontSize: 11, height: 1.2, color: context.dim)),
+              ),
+            ),
+            const SizedBox(height: 4),
+            SizedBox(
+              height: scaler.scale(17) * 1.2,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(value, maxLines: 1, softWrap: false,
+                    style: TextStyle(fontSize: 17, height: 1.2, fontWeight: FontWeight.w700, color: color)),
+              ),
             ),
           ],
         ),
       );
+    });
+  }
+}
 
-  Widget _row(BuildContext context, PayoutYieldRow r, double maxYield) {
-    final better = r.toValue > r.toCost + 0.05;
+/// One position: purchase yield stays on the right, and the two other
+/// amounts have their own lines instead of competing for the name's width.
+class PayoutYieldPositionRow extends StatelessWidget {
+  final PayoutYieldRow row;
+  final double maxYield;
+  final String name;
+  final Widget avatar;
+
+  const PayoutYieldPositionRow({
+    super.key, required this.row, required this.maxYield,
+    required this.name, required this.avatar,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final better = row.toValue > row.toCost + 0.05;
+    final detailStyle = TextStyle(fontSize: 11, color: context.dim);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 9),
-      child: Row(
-        children: [
-          TickerAvatar(ticker: r.ticker, size: 34, glow: false),
-          const SizedBox(width: 11),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+      child: LayoutBuilder(builder: (context, box) {
+        // Preserve the usual alignment with the title. On exceptionally
+        // narrow cards use the whole row width for the informational lines.
+        final indent = box.maxWidth < 220 ? 0.0 : 45.0;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
               children: [
-                Text(
-                  PayoutCalendarService.nameOf(r.ticker),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 5),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(2),
-                  child: LinearProgressIndicator(
-                    value: maxYield <= 0 ? 0 : (r.toCost / maxYield).clamp(0.0, 1.0),
-                    minHeight: 5,
-                    backgroundColor: context.dim.withOpacity(0.15),
-                    color: AppColors.positive,
+                avatar,
+                const SizedBox(width: 11),
+                Expanded(child: Text(name,
+                    style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700))),
+                const SizedBox(width: 8),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: box.maxWidth * 0.34),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Text(yieldPct(row.toCost),
+                      style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700,
+                          color: AppColors.positive)),
                   ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  '${Fmt.money(r.income)} из ${Fmt.money(r.cost)} вложенных',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11, color: context.dim),
                 ),
               ],
             ),
-          ),
-          const SizedBox(width: 12),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                yieldPct(r.toCost),
-                style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: AppColors.positive),
+            Padding(
+              padding: EdgeInsets.only(left: indent, top: 3),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('К текущей цене: ${yieldPct(row.toValue)}',
+                    style: TextStyle(fontSize: 11, color: better ? AppColors.negative : context.dim)),
+                  const SizedBox(height: 3),
+                  _amounts(context, detailStyle),
+                  const SizedBox(height: 6),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(2),
+                    child: LinearProgressIndicator(
+                      value: maxYield <= 0 ? 0 : (row.toCost / maxYield).clamp(0.0, 1.0),
+                      minHeight: 5,
+                      backgroundColor: context.dim.withOpacity(0.15),
+                      color: AppColors.positive,
+                    ),
+                  ),
+                ],
               ),
-              Text(
-                'к текущей ${yieldPct(r.toValue)}',
-                style: TextStyle(fontSize: 11, color: better ? AppColors.negative : context.dim),
-              ),
-            ],
-          ),
-        ],
-      ),
+            ),
+          ],
+        );
+      }),
     );
+  }
+
+  Widget _amounts(BuildContext context, TextStyle style) {
+    final received = 'Получено: ${Fmt.money(row.income)}';
+    final invested = 'Вложено: ${Fmt.money(row.cost)}';
+    final combined = '$received · $invested';
+    return LayoutBuilder(builder: (context, box) {
+      final painter = TextPainter(
+        text: TextSpan(text: combined, style: DefaultTextStyle.of(context).style.merge(style)),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+        maxLines: 1,
+      )..layout();
+      final fits = painter.width <= box.maxWidth;
+      painter.dispose();
+      if (fits) return FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
+          child: Text(combined, style: style, maxLines: 1, softWrap: false));
+      Widget line(String text) => FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: Text(text, style: style, maxLines: 1, softWrap: false),
+      );
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min,
+        children: [line(received), const SizedBox(height: 2), line(invested)]);
+    });
   }
 }

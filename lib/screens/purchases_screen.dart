@@ -23,7 +23,7 @@ import '../widgets/plan_picker.dart';
 import '../widgets/security_picker_field.dart';
 import '../widgets/selected_security_card.dart';
 import '../widgets/undo_snack.dart';
-import '../widgets/income_sheet.dart' show plainNumber;
+import '../design/trade_price_input.dart';
 import '../widgets/ticker_avatar.dart';
 import '../widgets/trade_edit_sheet.dart';
 import 'home_screen.dart';
@@ -808,6 +808,7 @@ class _PositionDraft {
   final nameCtrl = TextEditingController();
   final qtyCtrl = TextEditingController();
   final priceCtrl = TextEditingController();
+  final priceInput = TradePriceInput();
   final feeCtrl = TextEditingController(text: '0');
   final noteCtrl = TextEditingController();
   AssetType type = AssetType.stock;
@@ -829,7 +830,12 @@ class _PositionDraft {
   double get securityQuantity => lots * lotSize.toDouble();
 
   /// Цена за одну бумагу.
-  double get unitPrice => double.tryParse(priceCtrl.text.replaceAll(',', '.')) ?? 0;
+  double get unitPrice => priceInput.read(priceCtrl.text) ?? 0;
+
+  void clearAutomaticPrice() {
+    if (priceInput.hasAutofill) priceCtrl.clear();
+    priceInput.userEdited();
+  }
 
   double get total {
     final p = unitPrice * securityQuantity;
@@ -918,6 +924,7 @@ class _PositionCard extends StatelessWidget {
                 onChange: () {
                   draft.tickerCtrl.clear();
                   draft.nameCtrl.clear();
+                  draft.clearAutomaticPrice();
                   draft.selectedPlanId = null;
                   onChanged();
                 },
@@ -937,7 +944,7 @@ class _PositionCard extends StatelessWidget {
                   // Текущая цена подставляется в поле — карточка её не пишет.
                   final currentPrice = quote?.price ?? AnalyticsService.priceFor(s.ticker);
                   if (currentPrice != null && currentPrice > 0) {
-                    draft.priceCtrl.text = plainNumber(currentPrice);
+                    draft.priceCtrl.text = draft.priceInput.fill(currentPrice, type: draft.type);
                   }
                   draft.selectedPlanId = PlanApplyService.defaultFor(s.ticker)?.id;
                   onChanged();
@@ -1013,7 +1020,10 @@ class _PositionCard extends StatelessWidget {
                     controller: draft.priceCtrl,
                     label: 'Цена за бумагу',
                     number: true,
-                    onChanged: (_) => onChanged(),
+                    onChanged: (_) {
+                      draft.priceInput.userEdited();
+                      onChanged();
+                    },
                   ),
                 ),
               ],
@@ -1075,7 +1085,7 @@ class _PositionCard extends StatelessWidget {
     if (regime == TaxRegime.regular) return const SizedBox.shrink();
     final t = draft.tickerCtrl.text.toUpperCase();
     final h = AnalyticsService.currentHoldings()[t];
-    final price = double.tryParse(draft.priceCtrl.text.replaceAll(' ', '').replaceAll(',', '.')) ?? 0;
+    final price = draft.unitPrice;
     if (h == null || price <= 0) return const SizedBox.shrink();
     final gain = CurrencyService.toRub((price - h.avgCost) * draft.securityQuantity, draft.currency);
     if (gain <= 0.5) return const SizedBox.shrink();

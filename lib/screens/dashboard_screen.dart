@@ -11,6 +11,7 @@ import '../design/tokens.dart';
 import '../services/analytics_service.dart';
 import '../services/asset_type_resolver.dart';
 import '../services/position_exposure.dart';
+import '../widgets/compact_holding_header.dart';
 import '../services/appearance_service.dart';
 import '../models/deposit.dart';
 import '../models/purchase.dart';
@@ -588,7 +589,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
       final header = _groupHeader(
         context,
         section: section,
-        count: group.length,
         value: groupValue,
         share: total <= 0 ? 0 : groupValue / total,
         pnlPct: groupCost == 0 ? 0 : groupPnl / groupCost * 100,
@@ -643,6 +643,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               alignment: Alignment.centerLeft,
               child: PillTabs<_AllocationMode>(
                 scrollable: false,
+                singleLine: true,
                 values: _AllocationMode.values,
                 selected: _alloc,
                 labelOf: (m) => m.label,
@@ -2270,7 +2271,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget _groupHeader(
     BuildContext context, {
     required HoldingSection section,
-    required int count,
     required double value,
     required double share,
     required double pnlPct,
@@ -2284,7 +2284,39 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final pnlText = '${Fmt.signedMoney(pnlRub)} · ${Fmt.pct(pnlPct)}';
     // Группа выглядит так же, как разделы «Распределение» и «Дивиденды и
     // купоны»: иконка в цветном квадрате, название, итог справа.
-    final row = Row(
+    final row = section == HoldingSection.foreignBond
+        ? CompactHoldingHeader(
+            title: section.title,
+            icon: Container(
+              width: 32,
+              height: 32,
+              decoration: BoxDecoration(
+                color: color.withOpacity(0.15),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(_groupIcon(type), size: 17, color: color),
+            ),
+            subtitle: HiddenAmount.forText(
+              pnlText,
+              fontSize: 11.5,
+              child: Text(pnlText, maxLines: 1, softWrap: false,
+                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppColors.pnl(pnlRub))),
+            ),
+            amount: HiddenAmount.forText(
+              money,
+              active: true,
+              fontSize: 13.5,
+              child: Text(money, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
+            ),
+            trailing: collapsible
+                ? AnimatedRotation(
+                    turns: collapsed ? 0 : 0.5,
+                    duration: const Duration(milliseconds: 200),
+                    child: Icon(Icons.expand_more_rounded, size: 22, color: context.dim),
+                  )
+                : null,
+          )
+        : Row(
       children: [
         Container(
           width: 32,
@@ -2301,7 +2333,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '${section.title} · $count',
+                section.title,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),

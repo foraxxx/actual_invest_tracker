@@ -7,6 +7,7 @@ import '../design/charts.dart';
 import '../design/skeleton.dart';
 import '../design/fields.dart';
 import '../design/format.dart';
+import '../design/trade_price_input.dart';
 import '../design/motion.dart';
 import '../design/surfaces.dart';
 import '../design/tokens.dart';
@@ -1537,10 +1538,11 @@ class _TickerDetailScreenState extends State<TickerDetailScreen> {
             : prior.isNotEmpty
                 ? 'цена последней сделки'
                 : null;
+    final priceInput = TradePriceInput();
     final priceCtrl = TextEditingController(
-      // Без разрядных пробелов и с точкой — значение должно оставаться
-      // редактируемым числом, а не подписью.
-      text: knownPrice != null ? plainNumber(knownPrice) : '',
+      // В поле показываем цену по общему формату, но точная исходная цена
+      // участвует в расчёте и сохранении до ручного редактирования.
+      text: knownPrice != null ? priceInput.fill(knownPrice, type: type) : '',
     );
     final feeCtrl = TextEditingController(text: '0');
     final noteCtrl = TextEditingController();
@@ -1560,7 +1562,7 @@ class _TickerDetailScreenState extends State<TickerDetailScreen> {
           final keyboard = MediaQuery.of(ctx).viewInsets.bottom;
           final lots = int.tryParse(qtyCtrl.text) ?? 0;
           final qty = lots * lotSize.toDouble();
-          final unitPrice = double.tryParse(priceCtrl.text.replaceAll(',', '.')) ?? 0;
+          final unitPrice = priceInput.read(priceCtrl.text) ?? 0;
           final totalPrice = unitPrice * qty;
           final fee = double.tryParse(feeCtrl.text.replaceAll(',', '.')) ?? 0;
           final sum = totalPrice + (isSell ? -fee : fee);
@@ -1606,7 +1608,10 @@ class _TickerDetailScreenState extends State<TickerDetailScreen> {
                         controller: priceCtrl,
                         label: 'Цена за бумагу',
                         number: true,
-                        onChanged: (_) => setSheetState(() {}),
+                        onChanged: (_) {
+                          priceInput.userEdited();
+                          setSheetState(() {});
+                        },
                       ),
                     ),
                   ],
@@ -1677,7 +1682,7 @@ class _TickerDetailScreenState extends State<TickerDetailScreen> {
                   icon: Icons.check_rounded,
                   onPressed: () async {
                     final enteredLots = int.tryParse(qtyCtrl.text);
-                    final enteredPrice = double.tryParse(priceCtrl.text.replaceAll(',', '.'));
+                    final enteredPrice = priceInput.read(priceCtrl.text);
                     if (enteredLots == null || enteredPrice == null || enteredLots <= 0 || enteredPrice <= 0) return;
                     final q = enteredLots * lotSize.toDouble();
                     final pr = enteredPrice;

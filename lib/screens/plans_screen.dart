@@ -401,10 +401,7 @@ class _PlansScreenState extends State<PlansScreen> {
                                     allHavePrice: allHavePrice,
                                     byTicker: byTicker,
                                     purchasedMoney: purchasedMoney,
-                                    count: periodPlans.length,
                                     overdue: overdue.quantity,
-                                    overdueTickers: overdue.tickerCount,
-                                    overduePlans: overdue.planCount,
                                   ),
                                 ),
                               // Просроченные — сверху, над ожидающими, свёрнутым блоком.
@@ -744,10 +741,7 @@ class _PlansScreenState extends State<PlansScreen> {
     required bool allHavePrice,
     required List<_TickerPlanSummary> byTicker,
     required double purchasedMoney,
-    required int count,
     required double overdue,
-    required int overdueTickers,
-    required int overduePlans,
   }) {
     final progress = total <= 0 ? 0.0 : (purchasedMoney / total).clamp(0.0, 1.0);
     final left = math.max(0.0, total - purchasedMoney);
@@ -801,13 +795,13 @@ class _PlansScreenState extends State<PlansScreen> {
                   const SizedBox(height: 10),
                   Row(
                     children: [
-                      Expanded(
-                        child: Text(
-                          '$count ${Fmt.plural(count, 'план', 'плана', 'планов')}'
-                          '${overdue > 0 ? '\nПросрочено: ${Fmt.qty(overdue)} шт · $overduePlans ${Fmt.plural(overduePlans, 'план', 'плана', 'планов')} · $overdueTickers ${Fmt.papers(overdueTickers)}' : ''}',
-                          style: TextStyle(fontSize: 12.5, color: overdue > 0 ? AppColors.negative : context.dim),
-                        ),
-                      ),
+                      if (overdue > 0)
+                        Expanded(child: Text(
+                          'Просрочено: ${Fmt.paperQuantity(overdue)}',
+                          style: const TextStyle(fontSize: 12.5, color: AppColors.negative),
+                        ))
+                      else
+                        const Spacer(),
                       FoldArrow(open: _summaryExpanded),
                     ],
                   ),
@@ -1159,7 +1153,7 @@ class _PlansScreenState extends State<PlansScreen> {
     final count = groups.fold(0, (s, g) => s + g.plans.length);
     final remaining = PlanApplyService.overdueSummary(groups.expand((g) => g.plans));
     final summary = overdue
-        ? 'Просрочено · ${Fmt.qty(remaining.quantity)} шт · ${remaining.planCount} ${Fmt.plural(remaining.planCount, 'план', 'плана', 'планов')} · ${remaining.tickerCount} ${Fmt.papers(remaining.tickerCount)}'
+        ? 'Просрочено: ${Fmt.paperQuantity(remaining.quantity)}'
         : 'Выполнено · $count';
     final sum = overdue ? remaining.estimatedCost : groups.fold(0.0, (s, g) => s + g.totalEstimated);
     final dot = overdue ? AppColors.negative : AppColors.positive;
@@ -1214,7 +1208,7 @@ class _PlansScreenState extends State<PlansScreen> {
     final remaining = PlanApplyService.overdueSummary(g.plans);
     final sum = section == _overdueKey ? remaining.estimatedCost : g.totalEstimated;
     final countText = section == _overdueKey
-        ? '${Fmt.qty(remaining.quantity)} шт'
+        ? Fmt.paperQuantity(remaining.quantity)
         : '${g.plans.length}';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -140,7 +140,7 @@ class ExpectedPayoutTile extends StatelessWidget {
               ),
               const SizedBox(height: 2),
               Text(
-                confirm ? 'Выплата пришла?' : '${plainNumber(p.perUnit)} ₽ на $unit',
+                confirm ? 'Выплата пришла?' : '${Fmt.payoutPerUnit(p.perUnit, isBond: p.isBond)} на $unit',
                 style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
               ),
             ],

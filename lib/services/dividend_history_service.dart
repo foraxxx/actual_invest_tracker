@@ -249,7 +249,11 @@ class DividendHistoryService {
     final key = _key(ticker);
     final running = _inFlight[key];
     if (running != null) return running;
-    final f = _update(key, moex, force).whenComplete(() => _inFlight.remove(key));
+    // Map.remove returns the same in-flight Future: the callback must return
+    // void, otherwise the Future waits for its own completion indefinitely.
+    final f = _update(key, moex, force).whenComplete(() {
+      _inFlight.remove(key);
+    });
     _inFlight[key] = f;
     return f;
   }

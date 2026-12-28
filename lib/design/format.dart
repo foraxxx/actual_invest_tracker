@@ -76,6 +76,11 @@ class Fmt {
     return currency == null ? result : '$result $currency';
   }
 
+  /// Формат ожидаемого дохода на одну бумагу. Крупные купоны — до рубля,
+  /// а субрублёвые выплаты не обнуляем округлением номинала.
+  static String payoutPerUnit(double v, {required bool isBond}) =>
+      price(v, currency: '₽', isBond: isBond && v.abs() >= 1);
+
   /// Тот же лимит точности, но без разделителей разрядов и с точкой — для
   /// подстановки в редактируемые числовые поля.
   static String priceInput(
@@ -177,6 +182,13 @@ class Fmt {
   }
 
   static String papers(int n) => plural(n, 'бумага', 'бумаги', 'бумаг');
+
+  /// Количество, а не число разных тикеров: дробные остатки тоже допустимы.
+  static String paperQuantity(double v) {
+    final rounded = (v * 100).round() / 100;
+    final word = rounded == rounded.roundToDouble() ? papers(rounded.round()) : 'бумаги';
+    return '${qty(v)} $word';
+  }
   static String deals(int n) => plural(n, 'сделка', 'сделки', 'сделок');
   static String purchases(int n) => plural(n, 'покупка', 'покупки', 'покупок');
   static String payouts(int n) => plural(n, 'выплата', 'выплаты', 'выплат');

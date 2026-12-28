@@ -200,7 +200,7 @@ Future<void> showAddIncomeSheet(
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          '${isBond ? 'Купон' : 'Дивиденд'} ${plainNumber(expected.perUnit)} ₽, '
+                          '${isBond ? 'Купон' : 'Дивиденд'} ${Fmt.payoutPerUnit(expected.perUnit, isBond: isBond)}, '
                           '${isBond ? 'выплата' : 'отсечка'} ${Fmt.dayShort(expected.date)}, '
                           'у вас ${Fmt.qty(expected.units)} шт. '
                           'Ожидалось ≈ ${Fmt.money(expected.net(taxRate))}'
@@ -235,7 +235,7 @@ Future<void> showAddIncomeSheet(
                       if (gross != null) line('До налога', Fmt.money(gross, decimals: 2)),
                       if (tax != null) line(taxLabel, Fmt.money(tax, decimals: 2)),
                       if (perUnitNet != null)
-                        line('На $unitWord после налога', '${plainNumber(perUnitNet)} ₽'),
+                        line('На $unitWord после налога', Fmt.payoutPerUnit(perUnitNet, isBond: isBond)),
                     ],
                   ),
                 ),

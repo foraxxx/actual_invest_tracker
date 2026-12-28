@@ -447,6 +447,8 @@ class PillTabs<T> extends StatelessWidget {
   final ValueChanged<T> onChanged;
   final EdgeInsetsGeometry padding;
   final bool scrollable;
+  /// Equal-width pills on one line, shrinking the label only when necessary.
+  final bool singleLine;
 
   const PillTabs({
     super.key,
@@ -457,10 +459,33 @@ class PillTabs<T> extends StatelessWidget {
     this.iconOf,
     this.padding = EdgeInsets.zero,
     this.scrollable = true,
+    this.singleLine = false,
   });
 
   @override
   Widget build(BuildContext context) {
+    if (singleLine) {
+      return Padding(
+        padding: padding,
+        child: Row(children: [
+          for (int i = 0; i < values.length; i++)
+            Expanded(child: Padding(
+              padding: EdgeInsets.only(right: i == values.length - 1 ? 0 : 6),
+              child: _Pill(
+                label: labelOf(values[i]),
+                icon: iconOf?.call(values[i]),
+                selected: values[i] == selected,
+                compact: true,
+                onTap: () {
+                  if (values[i] == selected) return;
+                  onChanged(values[i]);
+                  HapticFeedback.selectionClick();
+                },
+              ),
+            )),
+        ]),
+      );
+    }
     final children = <Widget>[];
     for (int i = 0; i < values.length; i++) {
       final v = values[i];
@@ -515,14 +540,35 @@ class _Pill extends StatelessWidget {
   final IconData? icon;
   final bool selected;
   final VoidCallback onTap;
+  final bool compact;
 
-  const _Pill({required this.label, required this.selected, required this.onTap, this.icon});
+  const _Pill({required this.label, required this.selected, required this.onTap,
+    this.icon, this.compact = false});
 
   @override
   Widget build(BuildContext context) {
     // Выбранная «пилюля» — светлая с тёмным текстом (в светлой теме наоборот).
     final on = context.isDark ? const Color(0xFFEEF1F6) : const Color(0xFF111318);
     final onText = context.isDark ? AppColors.darkBg : Colors.white;
+    final content = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (icon != null) ...[
+          Icon(icon, size: 14, color: selected ? onText : context.dim),
+          const SizedBox(width: 5),
+        ],
+        Text(
+          label,
+          maxLines: compact ? 1 : null,
+          softWrap: !compact,
+          style: TextStyle(
+            fontSize: compact ? 12 : 12.5,
+            fontWeight: FontWeight.w600,
+            color: selected ? onText : context.dim,
+          ),
+        ),
+      ],
+    );
     return Pressable(
       haptic: false,
       scale: 1,
@@ -530,28 +576,14 @@ class _Pill extends StatelessWidget {
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 120),
         curve: Curves.easeOutCubic,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        padding: EdgeInsets.symmetric(horizontal: compact ? 7 : 14, vertical: 9),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(30),
           color: selected ? on : (context.isDark ? AppColors.darkSurface : Colors.white),
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (icon != null) ...[
-              Icon(icon, size: 14, color: selected ? onText : context.dim),
-              const SizedBox(width: 5),
-            ],
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: selected ? onText : context.dim,
-              ),
-            ),
-          ],
-        ),
+        child: compact
+            ? FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.center, child: content)
+            : content,
       ),
     );
   }
