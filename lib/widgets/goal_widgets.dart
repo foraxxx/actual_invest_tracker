@@ -889,7 +889,7 @@ Future<void> showGoalDetailsSheet(BuildContext context) {
                 height: 190,
                 series: [
                   if (p.monthly > 0.5) ChartSeries(label: 'нужно', values: p.pathWith, color: _gold),
-                  if (p.saving > 0) ChartSeries(label: 'ваши', values: p.pathSaving, color: _savingColor),
+                  if (p.saving > 0) ChartSeries(label: 'с взносами', values: p.pathSaving, color: _savingColor),
                   ChartSeries(label: 'без взносов', values: p.pathWithout, color: AppColors.violet, dashed: true),
                 ],
                 dateOf: (i) {

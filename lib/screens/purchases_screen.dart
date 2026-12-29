@@ -760,6 +760,8 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
       if (pos.tickerCtrl.text.isEmpty || qty <= 0 || price <= 0) continue;
       final fee = double.tryParse(pos.feeCtrl.text.replaceAll(',', '.')) ?? 0;
       final ticker = pos.tickerCtrl.text.toUpperCase();
+      final accrued = pos.priceInput.accruedInterestFor(pos.priceCtrl.text,
+          type: pos.type, ticker: ticker, currency: pos.currency, date: date, quantity: qty);
       final purchase = Purchase(
         id: const Uuid().v4(),
         date: date,
@@ -769,6 +771,8 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
         quantity: qty,
         pricePerUnit: price,
         fee: fee,
+        accruedInterest: accrued,
+        accruedInPrice: accrued == null ? null : true,
         currency: pos.currency,
         sector: pos.sector,
         isSell: pos.isSell,
@@ -779,7 +783,8 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
       // иначе опечатка переоценит всю позицию в графике портфеля, а не
       // только эту сделку.
       if (PriceSanityService.canRecordAsMarketPrice(ticker, price)) {
-        await ManualPriceService.setAt(ticker, date, price);
+        await ManualPriceService.setAt(ticker, date, price,
+          accruedPerUnit: purchase.accruedIncludedInPricePerUnit);
       }
       if (!pos.isSell && pos.selectedPlanId != null) {
         Plan? plan;
@@ -946,7 +951,7 @@ class _PositionCard extends StatelessWidget {
                   // Текущая цена подставляется в поле — карточка её не пишет.
                   final currentPrice = quote?.price ?? AnalyticsService.priceFor(s.ticker);
                   if (currentPrice != null && currentPrice > 0) {
-                    draft.priceCtrl.text = draft.priceInput.fill(currentPrice, type: draft.type);
+                    draft.priceCtrl.text = draft.priceInput.fill(currentPrice, type: draft.type, quote: quote, currency: draft.currency);
                   }
                   draft.selectedPlanId = PlanApplyService.defaultFor(s.ticker)?.id;
                   onChanged();
@@ -1074,7 +1079,7 @@ class _PositionCard extends StatelessWidget {
     final h = AnalyticsService.currentHoldings()[t];
     final price = draft.unitPrice;
     if (h == null || price <= 0) return const SizedBox.shrink();
-    final gain = CurrencyService.toRub((price - h.avgCost) * draft.securityQuantity, draft.currency);
+    final gain = CurrencyService.toRub((price - h.allInAvgCost) * draft.securityQuantity, draft.currency);
     if (gain <= 0.5) return const SizedBox.shrink();
     final tax = gain * TaxService.rate;
     final iis = IisService.current;

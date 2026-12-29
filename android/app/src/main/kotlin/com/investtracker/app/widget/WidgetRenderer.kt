@@ -12,7 +12,8 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.text.SpannableStringBuilder
 import android.text.Spanned
-import android.text.style.AbsoluteSizeSpan
+import android.text.Layout
+import android.text.TextPaint
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.util.TypedValue
@@ -65,12 +66,12 @@ object WidgetRenderer {
         return "s$cols$rows"
     }
 
-    private fun layoutOf(name: String) = when (name) {
-        "s21" -> R.layout.widget_small
+    private fun layoutOf(name: String, compact: Boolean, compactBudget: Boolean) = when (name) {
+        "s21" -> if (compact) R.layout.widget_small_compact else R.layout.widget_small
         "s31", "s41" -> R.layout.widget_wide
         "s22" -> R.layout.widget_square
         "s32" -> R.layout.widget_mid
-        else -> R.layout.widget_large
+        else -> if (compactBudget) R.layout.widget_large_compact else R.layout.widget_large
     }
 
     fun build(
@@ -83,16 +84,54 @@ object WidgetRenderer {
         eye: PendingIntent? = null,
     ): RemoteViews {
         val name = sizeName(widthDp, heightDp)
-        val v = RemoteViews(context.packageName, layoutOf(name))
-        v.setOnClickPendingIntent(R.id.root, click)
-        if (eye != null) v.setOnClickPendingIntent(R.id.eye, eye)
         val st = state?.style ?: StyleCfg()
         val sc = state?.size(name) ?: SizeCfg.defaults(name)
         val c = Colors(st)
         val shadow = modern && st.shadow != "none"
-
+        val fit = modern && sc.fit
+        // Actual space after constructor dimensions and shadow, rather than a cell label.
+        val cardW = widthDp * (if (modern) sc.width else 100) / 100f - if (shadow) 12f else 0f
+        val cardH = heightDp * (if (modern && !fit) sc.height else 100) / 100f - if (shadow) 12f else 0f
+        val small = name == "s21"
+        val wide = name == "s31" || name == "s41"
+        val horizontal = wide || name == "s42"
+        val compact = small && (cardW < 150f || cardH < 82f)
+        val budgetRequired = if (state != null && name == "s42" && sc.slot == "budget") budgetColumnHeight(state, false) else 0f
+        val compactBudget = budgetRequired > cardH - 16f
+        val hp = if (compact) 5f else 8f
+        val vp = if (compact) 3f else if (small || wide) 5f else if (compactBudget) 6f else 8f
+        val contentW = cardW - 2 * hp
+        val contentH = cardH - 2 * vp
+        val hasSlot = sc.slot != "none"
+        val heroW = if (horizontal && hasSlot) {
+            (contentW - 6f) * if (wide) 0.5f else 0.58f
+        } else contentW
+        val sideW = if (horizontal) contentW - 6f - heroW else contentW
+        val slotW = sideW - if (horizontal || small) 8f else 12f
+        val lineH = if (compact) 12f else if (small || wide) 13f else 15f
+        val titleH = if (compact) 18f else if (small || wide) 20f else 24f
+        val valueH = if (compact) 20f else if (small || wide) 22f else 28f
+        val metrics = (if (sc.today) 1 else 0) + (if (sc.total) 1 else 0)
+        val panelH = if (small && metrics > 0) (if (compact) 2f else 4f) else 0f
+        val headerH = titleH + valueH + metrics * lineH + panelH
+        val v = RemoteViews(context.packageName, layoutOf(name, compact, compactBudget))
+        v.setOnClickPendingIntent(R.id.root, click)
+        if (eye != null) {
+            v.setOnClickPendingIntent(R.id.eye, eye)
+            if (small) v.setOnClickPendingIntent(R.id.budget_eye, eye)
+        }
         frame(v, st, sc, widthDp, heightDp, modern)
-        paint(v, c)
+        paint(v, c, st)
+        v.setViewVisibility(R.id.content, View.VISIBLE)
+        v.setViewVisibility(R.id.space_notice, View.GONE)
+        v.setViewVisibility(R.id.hdr, View.VISIBLE)
+        v.setViewVisibility(R.id.right, View.VISIBLE)
+        v.setViewVisibility(R.id.vdiv, View.VISIBLE)
+        v.setViewVisibility(R.id.slot, View.VISIBLE)
+        v.setViewVisibility(R.id.time, View.GONE)
+        v.setViewVisibility(R.id.day, View.VISIBLE)
+        v.setViewVisibility(R.id.total, View.VISIBLE)
+        if (small) v.setViewVisibility(R.id.changes_box, View.VISIBLE)
 
         if (state == null) {
             v.setTextViewText(R.id.title, "Invest Tracker")
@@ -100,33 +139,54 @@ object WidgetRenderer {
             v.setTextViewText(R.id.day, "Откройте приложение")
             v.setTextColor(R.id.day, c.dim)
             v.setViewVisibility(R.id.total, View.GONE)
-            for (id in intArrayOf(R.id.budget_box, R.id.list_box, R.id.chart_box, R.id.bl_box, R.id.month_box, R.id.div, R.id.vdiv, R.id.right)) {
-                v.setViewVisibility(id, View.GONE)
-            }
+            hideAll(v, R.id.budget_box, R.id.list_box, R.id.chart_box, R.id.bl_box, R.id.month_box, R.id.div, R.id.vdiv, R.id.right)
+            if (contentW < 76f || contentH < titleH + valueH + lineH) showNotice(v, c, fit)
             return v
         }
 
-        header(v, state, sc, c, name)
-
-        // Размер карточки и графика в точках — для картинки графика.
-        val cardW = widthDp * sc.width / 100f - if (shadow) 12f else 0f
-        val cardH = heightDp * (if (modern) sc.height else 100) / 100f - if (shadow) 12f else 0f
-        val contentW = cardW - 28f
-        val valueH = when (name) {
-            "s21", "s31", "s41" -> 25f
-            "s32" -> 32f
-            else -> 30f
+        // At the minimum launcher size (110×40) or reduced constructor card,
+        // a readable complete configuration may be physically impossible.
+        // Never silently remove an enabled indicator or clip the monetary value.
+        val budgetH = if (state.hidden) 48f else 58f
+        val needed = when {
+            small && sc.budgetOnly -> budgetH
+            small -> headerH
+            wide -> max(headerH, if (hasSlot) 52f else 0f)
+            name == "s42" -> max(
+                headerH + if (sc.chart) 28f else 0f,
+                when (sc.slot) {
+                    "budget" -> budgetColumnHeight(state, compactBudget)
+                    "payouts", "leaders" -> 64f
+                    else -> 0f
+                },
+            )
+            else -> headerH + when (sc.slot) {
+                "chartBudget" -> 57f
+                "chart" -> 28f
+                "budget" -> budgetH
+                "payouts", "leaders" -> 62f
+                else -> 0f
+            }
         }
-        val headerH = 13f + valueH + (if (sc.today) 14f else 0f) + (if (sc.total) 15f else 0f)
-        val fit = modern && sc.fit
+        if (contentW < 88f || (horizontal && hasSlot && (heroW < 76f || slotW < 65f)) ||
+            contentH + 0.5f < needed) {
+            showNotice(v, c, fit)
+            return v
+        }
 
+        val fitter = TextFitter(context, v)
+        if (!(small && sc.budgetOnly)) {
+            header(v, state, sc, c, name, fitter, heroW, compact, valueH)
+        }
         when (name) {
             "s21" -> {
                 if (sc.budgetOnly) {
                     v.setViewVisibility(R.id.hdr, View.GONE)
-                    budgetBlock(v, state, c, withNext = true)
+                    paintEye(v, R.id.budget_eye, state, c)
+                    budgetBlock(v, state, c, withNext = true, fitter = fitter, width = contentW - 8f)
                 } else {
                     v.setViewVisibility(R.id.budget_box, View.GONE)
+                    if (metrics == 0) v.setViewVisibility(R.id.changes_box, View.GONE)
                 }
             }
             "s31", "s41" -> {
@@ -134,51 +194,95 @@ object WidgetRenderer {
                 when (sc.slot) {
                     "budget" -> {
                         v.setViewVisibility(R.id.budget_box, View.VISIBLE)
-                        budgetBlock(v, state, c, withNext = true)
+                        budgetBlock(v, state, c, withNext = true, fitter = fitter, width = slotW)
                     }
-                    "chart" -> chart(v, context, state, c, (contentW - 25f) / 2f, 52f)
-                    "payouts", "leaders" -> list(v, state, c, sc.slot, wide = true)
+                    "chart" -> chart(v, context, state, c, slotW, 46f)
+                    "payouts", "leaders" -> list(v, state, c, sc.slot, wide = true, fitter = fitter, width = slotW)
                     else -> hideAll(v, R.id.right, R.id.vdiv)
                 }
             }
             "s22", "s32" -> {
                 hideAll(v, R.id.div, R.id.budget_box, R.id.list_box, R.id.chart_box, R.id.bl_box)
-                if (fit) v.setViewLayoutHeight(R.id.slot, ViewGroup.LayoutParams.WRAP_CONTENT.toFloat(), TypedValue.COMPLEX_UNIT_PX)
-                val lineH = if (sc.slot == "chartBudget") 30f else 0f
-                val chartH = if (fit) 56f else max(30f, cardH - 24f - headerH - 8f - lineH)
+                if (modern) v.setViewLayoutHeight(R.id.slot, if (fit) ViewGroup.LayoutParams.WRAP_CONTENT.toFloat() else 0f, TypedValue.COMPLEX_UNIT_PX)
+                val budgetH = if (sc.slot == "chartBudget") 31f else 0f
+                val chartH = if (fit) min(56f, contentH - headerH - 4f - budgetH) else max(20f, contentH - headerH - 4f - budgetH)
                 when (sc.slot) {
                     "chart", "chartBudget" -> {
-                        chart(v, context, state, c, contentW, chartH)
-                        if (fit) v.setViewLayoutHeight(R.id.chart_box, 56f, TypedValue.COMPLEX_UNIT_DIP)
-                        if (sc.slot == "chartBudget") budgetLine(v, state, c)
+                        chart(v, context, state, c, slotW, chartH - 8f)
+                        if (modern) v.setViewLayoutHeight(R.id.chart_box, if (fit) chartH else 0f, TypedValue.COMPLEX_UNIT_DIP)
+                        if (sc.slot == "chartBudget") budgetLine(v, state, c, fitter, slotW)
                     }
                     "budget" -> {
-                        v.setViewVisibility(R.id.div, View.VISIBLE)
                         v.setViewVisibility(R.id.budget_box, View.VISIBLE)
-                        budgetBlock(v, state, c, withNext = true)
+                        budgetBlock(v, state, c, withNext = true, fitter = fitter, width = slotW)
                     }
-                    "payouts", "leaders" -> {
-                        v.setViewVisibility(R.id.div, View.VISIBLE)
-                        list(v, state, c, sc.slot, wide = false)
-                    }
+                    "payouts", "leaders" -> list(v, state, c, sc.slot, wide = false, fitter = fitter, width = slotW)
                     else -> v.setViewVisibility(R.id.slot, View.GONE)
                 }
             }
             else -> {
                 hideAll(v, R.id.budget_box, R.id.list_box, R.id.month_box, R.id.chart_box)
                 if (sc.chart) {
-                    val chartH = if (fit) 60f else max(30f, cardH - 24f - headerH - 8f)
-                    chart(v, context, state, c, (contentW - 25f) * 0.58f, chartH)
-                    if (fit) v.setViewLayoutHeight(R.id.chart_box, 60f, TypedValue.COMPLEX_UNIT_DIP)
+                    val chartH = if (fit) min(60f, contentH - headerH - 4f) else max(24f, contentH - headerH - 4f)
+                    chart(v, context, state, c, heroW - 8f, chartH - 6f)
+                    if (modern) v.setViewLayoutHeight(R.id.chart_box, if (fit) chartH else 0f, TypedValue.COMPLEX_UNIT_DIP)
+                }
+                if (modern) {
+                    val h = if (fit) ViewGroup.LayoutParams.WRAP_CONTENT.toFloat() else ViewGroup.LayoutParams.MATCH_PARENT.toFloat()
+                    v.setViewLayoutHeight(R.id.left, h, TypedValue.COMPLEX_UNIT_PX)
+                    v.setViewLayoutHeight(R.id.right, h, TypedValue.COMPLEX_UNIT_PX)
                 }
                 when (sc.slot) {
-                    "budget" -> budgetColumn(v, state, c)
-                    "payouts", "leaders" -> list(v, state, c, sc.slot, wide = false)
+                    "budget" -> budgetColumn(v, state, c, fitter, slotW, compactBudget)
+                    "payouts", "leaders" -> list(v, state, c, sc.slot, wide = false, fitter = fitter, width = slotW)
                     else -> hideAll(v, R.id.right, R.id.vdiv)
                 }
             }
         }
+        if (!fitter.fits) showNotice(v, c, fit)
         return v
+    }
+
+    private fun showNotice(v: RemoteViews, c: Colors, fit: Boolean) {
+        v.setViewVisibility(R.id.content, View.GONE)
+        v.setViewVisibility(R.id.space_notice, View.VISIBLE)
+        v.setTextColor(R.id.space_notice, c.text)
+        if (fit) {
+            // Keep the notice and its background measurable in wrap-content mode.
+            v.setViewLayoutHeight(android.R.id.background, ViewGroup.LayoutParams.MATCH_PARENT.toFloat(), TypedValue.COMPLEX_UNIT_PX)
+            v.setViewLayoutHeight(R.id.inner, ViewGroup.LayoutParams.MATCH_PARENT.toFloat(), TypedValue.COMPLEX_UNIT_PX)
+        }
+    }
+
+    /**
+     * Exact line fitting also works before API 26; text never needs ellipsis
+     * for a numeric amount. Measure styled text using the same density/typeface
+     * as the TextView. The explicit minimum is a readability floor.
+     */
+    private class TextFitter(context: Context, private val views: RemoteViews) {
+        private val density = context.resources.displayMetrics.density
+        private val p = TextPaint(Paint.ANTI_ALIAS_FLAG)
+        var fits = true
+            private set
+
+        fun canFit(text: CharSequence, width: Float, size: Float, bold: Boolean = false, height: Float? = null): Boolean {
+            p.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            p.textSize = size * density
+            val fm = p.fontMetrics
+            val fitsHeight = height == null || fm.descent - fm.ascent <= height * density
+            return fitsHeight && Layout.getDesiredWidth(text, p) <= max(0f, width - 1f) * density
+        }
+
+        fun line(id: Int, text: CharSequence, width: Float, largest: Float, smallest: Float = 10f, bold: Boolean = false, height: Float? = null) {
+            var size = largest
+            while (size >= smallest && !canFit(text, width, size, bold, height)) size -= 0.5f
+            if (size < smallest) {
+                fits = false
+                size = smallest
+            }
+            views.setTextViewTextSize(id, TypedValue.COMPLEX_UNIT_DIP, size)
+            views.setTextViewText(id, text)
+        }
     }
 
     private fun hideAll(v: RemoteViews, vararg ids: Int) {
@@ -199,6 +303,8 @@ object WidgetRenderer {
 
         val borderAlpha = st.borderAlpha * 255 / 100
         val borderColor = 0xFF000000.toInt() or st.borderColor
+        v.setViewVisibility(R.id.stroke, View.VISIBLE)
+        v.setViewVisibility(R.id.edge, View.GONE)
         when (st.border) {
             "none" -> hideAll(v, R.id.stroke, R.id.edge)
             "edge" -> {
@@ -219,13 +325,14 @@ object WidgetRenderer {
         }
 
         if (!modern) return
+        v.setViewVisibility(R.id.shadow, View.GONE)
         if (st.shadow != "none") {
             v.setViewVisibility(R.id.shadow, View.VISIBLE)
             v.setImageViewResource(R.id.shadow, shadowRes)
             v.setInt(R.id.shadow, "setImageAlpha", if (st.shadow == "strong") 255 else 150)
-            for (side in intArrayOf(RemoteViews.MARGIN_LEFT, RemoteViews.MARGIN_TOP, RemoteViews.MARGIN_RIGHT, RemoteViews.MARGIN_BOTTOM)) {
-                v.setViewLayoutMargin(R.id.inner, side, 6f, TypedValue.COMPLEX_UNIT_DIP)
-            }
+        }
+        for (side in intArrayOf(RemoteViews.MARGIN_LEFT, RemoteViews.MARGIN_TOP, RemoteViews.MARGIN_RIGHT, RemoteViews.MARGIN_BOTTOM)) {
+            v.setViewLayoutMargin(R.id.inner, side, if (st.shadow == "none") 0f else 6f, TypedValue.COMPLEX_UNIT_DIP)
         }
         val vertical = when (sc.align) {
             "top" -> Gravity.TOP
@@ -235,14 +342,23 @@ object WidgetRenderer {
         v.setInt(R.id.root, "setGravity", Gravity.CENTER_HORIZONTAL or vertical)
         if (sc.width < 100) {
             v.setViewLayoutWidth(android.R.id.background, w * sc.width / 100f, TypedValue.COMPLEX_UNIT_DIP)
+        } else {
+            v.setViewLayoutWidth(android.R.id.background, ViewGroup.LayoutParams.MATCH_PARENT.toFloat(), TypedValue.COMPLEX_UNIT_PX)
         }
         if (sc.fit) {
             val wrap = ViewGroup.LayoutParams.WRAP_CONTENT.toFloat()
             v.setViewLayoutHeight(android.R.id.background, wrap, TypedValue.COMPLEX_UNIT_PX)
             v.setViewLayoutHeight(R.id.inner, wrap, TypedValue.COMPLEX_UNIT_PX)
             v.setViewLayoutHeight(R.id.content, wrap, TypedValue.COMPLEX_UNIT_PX)
-        } else if (sc.height < 100) {
-            v.setViewLayoutHeight(android.R.id.background, h * sc.height / 100f, TypedValue.COMPLEX_UNIT_DIP)
+        } else {
+            val match = ViewGroup.LayoutParams.MATCH_PARENT.toFloat()
+            v.setViewLayoutHeight(R.id.inner, match, TypedValue.COMPLEX_UNIT_PX)
+            v.setViewLayoutHeight(R.id.content, match, TypedValue.COMPLEX_UNIT_PX)
+            if (sc.height < 100) {
+                v.setViewLayoutHeight(android.R.id.background, h * sc.height / 100f, TypedValue.COMPLEX_UNIT_DIP)
+            } else {
+                v.setViewLayoutHeight(android.R.id.background, match, TypedValue.COMPLEX_UNIT_PX)
+            }
         }
     }
 
@@ -270,11 +386,21 @@ object WidgetRenderer {
         else -> R.id.m_bar_bg
     }
 
-    private fun paint(v: RemoteViews, c: Colors) {
+    private fun paint(v: RemoteViews, c: Colors, st: StyleCfg) {
         for (id in textIds) v.setTextColor(id, c.text)
         for (id in dimIds) v.setTextColor(id, c.dim)
         v.setInt(R.id.div, "setBackgroundColor", c.line)
-        v.setInt(R.id.vdiv, "setBackgroundColor", c.line)
+        v.setInt(R.id.vdiv, "setBackgroundColor", android.graphics.Color.TRANSPARENT)
+        // A theme-relative translucent module, not a second opaque card.
+        // Scaling opacity by bgAlpha preserves the fully transparent option.
+        for (id in intArrayOf(
+            R.id.changes_module_fill, R.id.budget_module_fill, R.id.list_module_fill,
+            R.id.chart_module_fill, R.id.bl_module_fill, R.id.budget_one_module_fill,
+            R.id.budget_two_module_fill, R.id.month_module_fill,
+        )) {
+            v.setInt(id, "setColorFilter", c.text)
+            v.setInt(id, "setImageAlpha", (255f * 0.06f * st.bgAlpha / 100f).toInt())
+        }
         for (b in bars) {
             v.setInt(barBg(b), "setColorFilter", c.text)
             v.setInt(barFg(b), "setColorFilter", c.accent)
@@ -288,37 +414,62 @@ object WidgetRenderer {
 
     // --- Шапка ---
 
-    private fun header(v: RemoteViews, s: WidgetState, sc: SizeCfg, c: Colors, name: String) {
+    private fun paintEye(v: RemoteViews, id: Int, s: WidgetState, c: Colors) {
+        v.setImageViewResource(id, if (s.hidden) R.drawable.weye_off else R.drawable.weye_on)
+        v.setInt(id, "setColorFilter", c.dim)
+        v.setContentDescription(id, if (s.hidden) "Показать суммы" else "Скрыть суммы")
+    }
+
+    private fun header(
+        v: RemoteViews, s: WidgetState, sc: SizeCfg, c: Colors, name: String,
+        fitter: TextFitter, width: Float, compact: Boolean, valueH: Float,
+    ) {
         v.setTextViewText(R.id.title, s.title)
         if (sc.time) {
             v.setViewVisibility(R.id.time, View.VISIBLE)
             v.setTextViewText(R.id.time, timeText(s.updatedAt))
         }
-        v.setTextViewText(R.id.value, if (s.hidden) "••••••" else money(s.value))
-        v.setImageViewResource(R.id.eye, if (s.hidden) R.drawable.weye_off else R.drawable.weye_on)
-        v.setInt(R.id.eye, "setColorFilter", c.dim)
+        fitter.line(R.id.value, if (s.hidden) "••••••" else money(s.value), width,
+            largest = if (name == "s21" || name == "s31" || name == "s41") 22f else 24f,
+            smallest = 13f, bold = true, height = valueH)
+        paintEye(v, R.id.eye, s, c)
 
+        val small = name == "s21"
+        val metricWidth = width - if (small) 8f else 0f
+        val metricH = if (compact) 12f else if (small || name == "s31" || name == "s41") 13f else 15f
         if (!sc.today) {
             v.setViewVisibility(R.id.day, View.GONE)
         } else {
             val dayRub = s.dayRub
             if (dayRub == null) {
-                v.setTextViewText(R.id.day, "Нет цен с биржи")
+                fitter.line(R.id.day, "Нет цен с биржи", metricWidth, if (compact) 10f else 11f, bold = true, height = metricH)
+                v.setContentDescription(R.id.day, "День: нет цен с биржи")
                 v.setTextColor(R.id.day, c.dim)
             } else {
                 val up = dayRub >= 0
-                val arrow = if (up) "▲ " else "▼ "
+                val arrow = if (small) { if (up) "+" else "−" } else { if (up) "▲ " else "▼ " }
                 val pct = s.dayPct?.let { percent(abs(it)) }
-                val main = if (s.hidden) arrow + (pct ?: "") else arrow + money(abs(dayRub)) + (if (pct != null) " · $pct" else "")
-                val sb = SpannableStringBuilder(main)
-                // Слово «сегодня» — там, где ширины хватает.
-                if (name == "s32" || name == "s42" || s.hidden) {
+                val main = if (s.hidden) pct?.let { arrow + it } ?: "•••" else arrow + money(abs(dayRub)) + (if (pct != null) " · $pct" else "")
+                var sb = SpannableStringBuilder()
+                if (small) {
+                    sb.append("День ")
+                    sb.setSpan(ForegroundColorSpan(c.dim), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    sb.setSpan(StyleSpan(Typeface.NORMAL), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+                sb.append(main)
+                // Keep all exact daily numbers at minimum readable size; the caption
+                // is redundant on the first compact metric row, accessible as its description.
+                if (small && !fitter.canFit(sb, metricWidth, 10f, bold = true, height = metricH)) {
+                    sb = SpannableStringBuilder(main)
+                } else if (!small && (name == "s32" || name == "s42" || s.hidden) &&
+                    fitter.canFit(main + " сегодня", metricWidth, 10f, bold = true, height = metricH)) {
                     val start = sb.length
                     sb.append(" сегодня")
                     sb.setSpan(ForegroundColorSpan(c.dim), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                     sb.setSpan(StyleSpan(Typeface.NORMAL), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
-                v.setTextViewText(R.id.day, sb)
+                v.setContentDescription(R.id.day, "День: $main")
+                fitter.line(R.id.day, sb, metricWidth, if (compact) 10f else 11.5f, bold = true, height = metricH)
                 v.setTextColor(R.id.day, if (up) c.up else c.down)
             }
         }
@@ -326,17 +477,26 @@ object WidgetRenderer {
         if (!sc.total) {
             v.setViewVisibility(R.id.total, View.GONE)
         } else {
-            val sb = SpannableStringBuilder("за всё время ")
             val amount = if (s.hidden) {
                 s.profitPct?.let { signed(it) + "%" } ?: "•••"
-            } else {
-                signedMoney(s.profit)
+            } else signedMoney(s.profit)
+            fun withCaption(caption: String): SpannableStringBuilder {
+                val sb = SpannableStringBuilder(caption)
+                val start = sb.length
+                sb.append(amount)
+                sb.setSpan(ForegroundColorSpan(if (s.profit >= 0) c.up else c.down), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                sb.setSpan(StyleSpan(Typeface.BOLD), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                return sb
             }
-            val start = sb.length
-            sb.append(amount)
-            sb.setSpan(ForegroundColorSpan(if (s.profit >= 0) c.up else c.down), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            sb.setSpan(StyleSpan(Typeface.BOLD), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            v.setTextViewText(R.id.total, sb)
+            val full = withCaption("За всё время ")
+            val short = withCaption("Всего ")
+            val sb = when {
+                fitter.canFit(full, metricWidth, 10f, height = metricH) -> full
+                fitter.canFit(short, metricWidth, 10f, height = metricH) -> short
+                else -> withCaption("")
+            }
+            v.setContentDescription(R.id.total, "За всё время: $amount")
+            fitter.line(R.id.total, sb, metricWidth, if (compact) 10f else 11f, height = metricH)
         }
     }
 
@@ -345,6 +505,7 @@ object WidgetRenderer {
     private fun chart(v: RemoteViews, context: Context, s: WidgetState, c: Colors, wDp: Float, hDp: Float) {
         v.setViewVisibility(R.id.chart_box, View.VISIBLE)
         if (s.chart.size >= 2) {
+            v.setViewVisibility(R.id.chart, View.VISIBLE)
             v.setImageViewBitmap(R.id.chart, chartBitmap(context, s.chart, wDp, hDp, c.accent))
             v.setViewVisibility(R.id.chart_empty, View.GONE)
         } else {
@@ -416,45 +577,64 @@ object WidgetRenderer {
     private fun emptyBudget(s: WidgetState) = s.payouts.isEmpty() || s.payouts.all { it.plan <= 0.5 }
 
     /** Ближайшая выплата одним блоком (b1). */
-    private fun budgetBlock(v: RemoteViews, s: WidgetState, c: Colors, withNext: Boolean) {
+    private fun budgetBlock(v: RemoteViews, s: WidgetState, c: Colors, withNext: Boolean, fitter: TextFitter, width: Float) {
         v.setViewVisibility(R.id.budget_box, View.VISIBLE)
         val p = pays(s)
         val cur = p.current
         when {
-            emptyBudget(s) -> emptyBlock(v, c, 1)
-            cur != null && cur.plan > 0.5 && cur.left > 0.5 -> left(v, c, 1, cur, s.hidden)
-            cur != null && cur.plan > 0.5 -> done(v, c, 1, cur, if (withNext) p.next else null)
-            p.next != null -> left(v, c, 1, p.next, s.hidden)
-            else -> emptyBlock(v, c, 1)
+            emptyBudget(s) -> emptyBlock(v, c, 1, fitter, width)
+            cur != null && cur.plan > 0.5 && cur.left > 0.5 -> left(v, c, 1, cur, s.hidden, fitter, width)
+            cur != null && cur.plan > 0.5 -> done(v, c, 1, cur, if (withNext) p.next else null, fitter, width)
+            p.next != null -> left(v, c, 1, p.next, s.hidden, fitter, width)
+            else -> emptyBlock(v, c, 1, fitter, width)
         }
     }
 
+    private fun budgetColumnHeight(s: WidgetState, compact: Boolean): Float {
+        val p = pays(s)
+        val second = when {
+            emptyBudget(s) -> null
+            p.current?.plan?.let { it > 0.5 } == true -> p.next
+            p.next != null -> p.upcoming.getOrNull(1)
+            else -> null
+        }
+        val tile = if (compact) 49f else 54f
+        val month = if (s.month?.plan?.let { it > 0.5 } == true) {
+            if (compact) 25f else 30f
+        } else 0f
+        return tile + (if (second == null) 0f else tile + 4f) + month
+    }
+
     /** Правая колонка 4×2: текущая выплата, следующая и итог месяца. */
-    private fun budgetColumn(v: RemoteViews, s: WidgetState, c: Colors) {
+    private fun budgetColumn(v: RemoteViews, s: WidgetState, c: Colors, fitter: TextFitter, width: Float, compact: Boolean) {
         v.setViewVisibility(R.id.budget_box, View.VISIBLE)
         val p = pays(s)
+        val mainSize = if (compact) 11.5f else 13f
+        val subSize = if (compact) 10f else 11f
         val cur = p.current
         var second: WidgetPayout? = p.next
         when {
             emptyBudget(s) -> {
-                emptyBlock(v, c, 1)
+                emptyBlock(v, c, 1, fitter, width, mainSize, subSize)
                 second = null
             }
-            cur != null && cur.plan > 0.5 && cur.left > 0.5 -> left(v, c, 1, cur, s.hidden)
-            cur != null && cur.plan > 0.5 -> done(v, c, 1, cur, null)
+            cur != null && cur.plan > 0.5 && cur.left > 0.5 -> left(v, c, 1, cur, s.hidden, fitter, width, mainSize, subSize)
+            cur != null && cur.plan > 0.5 -> done(v, c, 1, cur, null, fitter, width, mainSize, subSize)
             p.next != null -> {
-                left(v, c, 1, p.next, s.hidden)
+                left(v, c, 1, p.next, s.hidden, fitter, width, mainSize, subSize)
                 second = p.upcoming.getOrNull(1)
             }
             else -> {
-                emptyBlock(v, c, 1)
+                emptyBlock(v, c, 1, fitter, width, mainSize, subSize)
                 second = null
             }
         }
         if (second == null) {
-            hideAll(v, R.id.b_gap, R.id.b2_title, R.id.b2_main, R.id.b2_sub, R.id.b2_bar)
+            hideAll(v, R.id.b_gap, R.id.budget_second)
         } else {
-            left(v, c, 2, second, s.hidden)
+            v.setViewVisibility(R.id.b_gap, View.VISIBLE)
+            v.setViewVisibility(R.id.budget_second, View.VISIBLE)
+            left(v, c, 2, second, s.hidden, fitter, width, mainSize, subSize)
         }
         val m = s.month
         if (m != null && m.plan > 0.5) {
@@ -465,13 +645,13 @@ object WidgetRenderer {
             sb.append(String.format(ru, "%d%%", Math.round(share * 100)))
             sb.setSpan(ForegroundColorSpan(c.text), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             sb.setSpan(StyleSpan(Typeface.BOLD), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            v.setTextViewText(R.id.m_text, sb)
+            fitter.line(R.id.m_text, sb, width, subSize)
             progress(v, R.id.m_bar, share)
         }
     }
 
     /** Ближайшая выплата одной строкой (3×2). */
-    private fun budgetLine(v: RemoteViews, s: WidgetState, c: Colors) {
+    private fun budgetLine(v: RemoteViews, s: WidgetState, c: Colors, fitter: TextFitter, width: Float) {
         if (emptyBudget(s)) return
         val p = pays(s)
         val cur = p.current
@@ -481,7 +661,7 @@ object WidgetRenderer {
         val share = if (pay.plan > 0.5) ((pay.plan - pay.left) / pay.plan).coerceIn(0.0, 1.0) else 0.0
         val sb = SpannableStringBuilder(dim(if (s.hidden) "отложено " else "осталось ", c))
         sb.append(if (s.hidden) String.format(ru, "%d%%", Math.round(share * 100)) else money(pay.left))
-        v.setTextViewText(R.id.bl_val, sb)
+        fitter.line(R.id.bl_val, sb, width * 0.68f, 11f, bold = true)
         progress(v, R.id.bl_bar, share)
     }
 
@@ -491,44 +671,46 @@ object WidgetRenderer {
         intArrayOf(R.id.b2_title, R.id.b2_main, R.id.b2_sub, R.id.b2_bar)
     }
 
-    private fun left(v: RemoteViews, c: Colors, block: Int, p: WidgetPayout, hidden: Boolean) {
+    private fun left(v: RemoteViews, c: Colors, block: Int, p: WidgetPayout, hidden: Boolean, fitter: TextFitter, width: Float, mainSize: Float = 13f, subSize: Float = 11f) {
         val id = ids(block)
         v.setTextViewText(id[0], payTitle(p))
         if (p.plan <= 0.5) {
-            v.setTextViewText(id[1], dim("ещё не распределено", c))
+            fitter.line(id[1], dim("ещё не распределено", c), width, min(12f, mainSize), bold = true)
             hideAll(v, id[2], id[3])
             return
         }
         val share = ((p.plan - p.left) / p.plan).coerceIn(0.0, 1.0)
         val sb = SpannableStringBuilder(dim(if (hidden) "отложено " else "осталось ", c))
         sb.append(if (hidden) String.format(ru, "%d%%", Math.round(share * 100)) else money(p.left))
-        v.setTextViewText(id[1], sb)
+        fitter.line(id[1], sb, width, mainSize, bold = true)
         if (hidden) {
             v.setViewVisibility(id[2], View.GONE)
         } else {
-            v.setTextViewText(id[2], "из " + money(p.plan))
+            v.setViewVisibility(id[2], View.VISIBLE)
+            fitter.line(id[2], "из " + money(p.plan), width, subSize)
         }
         progress(v, id[3], share)
     }
 
-    private fun done(v: RemoteViews, c: Colors, block: Int, p: WidgetPayout, next: WidgetPayout?) {
+    private fun done(v: RemoteViews, c: Colors, block: Int, p: WidgetPayout, next: WidgetPayout?, fitter: TextFitter, width: Float, mainSize: Float = 13f, subSize: Float = 11f) {
         val id = ids(block)
         v.setTextViewText(id[0], payTitle(p))
         val sb = SpannableStringBuilder("Всё отложено ✓")
         sb.setSpan(ForegroundColorSpan(c.up), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        v.setTextViewText(id[1], sb)
+        fitter.line(id[1], sb, width, mainSize, bold = true)
         if (next != null) {
-            v.setTextViewText(id[2], "дальше " + lowerFirst(next.name) + " " + dateText(next.day))
+            v.setViewVisibility(id[2], View.VISIBLE)
+            fitter.line(id[2], "дальше " + lowerFirst(next.name) + " " + dateText(next.day), width, subSize)
         } else {
             v.setViewVisibility(id[2], View.GONE)
         }
         v.setViewVisibility(id[3], View.GONE)
     }
 
-    private fun emptyBlock(v: RemoteViews, c: Colors, block: Int) {
+    private fun emptyBlock(v: RemoteViews, c: Colors, block: Int, fitter: TextFitter, width: Float, mainSize: Float = 13f, subSize: Float = 11f) {
         val id = ids(block)
         v.setTextViewText(id[0], "Бюджет")
-        v.setTextViewText(id[1], dim("не заполнен", c))
+        fitter.line(id[1], dim("не заполнен", c), width, min(12f, mainSize), bold = true)
         hideAll(v, id[2], id[3])
     }
 
@@ -539,7 +721,7 @@ object WidgetRenderer {
     private val rowVal = intArrayOf(R.id.r1_val, R.id.r2_val, R.id.r3_val)
     private val rowSub = intArrayOf(R.id.r1_sub, R.id.r2_sub, R.id.r3_sub)
 
-    private fun list(v: RemoteViews, s: WidgetState, c: Colors, kind: String, wide: Boolean) {
+    private fun list(v: RemoteViews, s: WidgetState, c: Colors, kind: String, wide: Boolean, fitter: TextFitter, width: Float) {
         v.setViewVisibility(R.id.list_box, View.VISIBLE)
         for (r in rows) v.setViewVisibility(r, View.GONE)
         if (kind == "payouts") {
@@ -549,7 +731,8 @@ object WidgetRenderer {
             items.forEachIndexed { i, d ->
                 v.setViewVisibility(rows[i], View.VISIBLE)
                 v.setTextViewText(rowName[i], d.name)
-                v.setTextViewText(rowVal[i], if (s.hidden) "•••" else money(d.rub))
+                fitter.line(rowVal[i], if (s.hidden) "•••" else money(d.rub), width * 0.68f, 11f, bold = true)
+                v.setViewVisibility(rowSub[i], View.VISIBLE)
                 v.setTextViewText(rowSub[i], d.kind + " " + dateText(d.day))
             }
         } else {
@@ -559,7 +742,7 @@ object WidgetRenderer {
             items.forEachIndexed { i, (name, pct) ->
                 v.setViewVisibility(rows[i], View.VISIBLE)
                 v.setTextViewText(rowName[i], name)
-                v.setTextViewText(rowVal[i], (if (pct >= 0) "▲ " else "▼ ") + percent(abs(pct)))
+                fitter.line(rowVal[i], (if (pct >= 0) "▲ " else "▼ ") + percent(abs(pct)), width * 0.60f, 11f, bold = true)
                 v.setTextColor(rowVal[i], if (pct >= 0) c.up else c.down)
                 v.setViewVisibility(rowSub[i], View.GONE)
             }
@@ -579,7 +762,6 @@ object WidgetRenderer {
     private fun dim(text: String, c: Colors): SpannableStringBuilder {
         val sb = SpannableStringBuilder(text)
         sb.setSpan(ForegroundColorSpan(c.dim), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        sb.setSpan(AbsoluteSizeSpan(11, true), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         sb.setSpan(StyleSpan(Typeface.NORMAL), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         return sb
     }

@@ -44,6 +44,8 @@ class ImportedTrade {
   final double quantity;
   final double pricePerUnit;
   final double fee;
+  /// НКД всей операции в валюте сделки, если колонка отчёта его содержит.
+  final double? accruedInterest;
   final String currency;
   final bool isSell;
   final AssetType? assetType;
@@ -58,6 +60,7 @@ class ImportedTrade {
     required this.quantity,
     required this.pricePerUnit,
     required this.fee,
+    this.accruedInterest,
     required this.currency,
     required this.isSell,
     this.assetType,
@@ -202,7 +205,8 @@ class BrokerImportService {
         final qty = _parseNum(_at(row, cQty));
         final sum = _parseNum(_at(row, cSum));
         // НКД в отчёте есть не у всех строк — у акций колонка пустая.
-        final nkd = _parseNum(_at(row, cNkd)) ?? 0;
+        final reportedNkd = _parseNum(_at(row, cNkd));
+        final nkd = reportedNkd ?? 0;
         if (date == null || qty == null || qty <= 0 || sum == null) continue;
 
         final isSell = kind.contains('родажа');
@@ -219,6 +223,7 @@ class BrokerImportService {
           pricePerUnit: price,
           // НКД при покупке — часть расхода, при продаже — часть прихода.
           fee: isSell ? fees - nkd : fees + nkd,
+          accruedInterest: reportedNkd != null && reportedNkd.isFinite && reportedNkd >= 0 ? reportedNkd : null,
           currency: _currency(_at(row, cCur)),
           isSell: isSell,
         ));
@@ -405,7 +410,8 @@ class BrokerImportService {
         final name = _at(row, cName).trim();
         final code = _at(row, cCode).trim().toUpperCase();
         final security = securityFor(code: code, text: name);
-        final nkd = _parseNum(_at(row, cNkd)) ?? 0;
+        final reportedNkd = _parseNum(_at(row, cNkd));
+        final nkd = reportedNkd ?? 0;
         final commissions = (_parseNum(_at(row, cBrokerFee)) ?? 0) +
             (_parseNum(_at(row, cExchangeFee)) ?? 0);
         final isSell = kind == 'продажа';
@@ -416,6 +422,7 @@ class BrokerImportService {
           quantity: qty,
           pricePerUnit: sum / qty,
           fee: isSell ? commissions - nkd : commissions + nkd,
+          accruedInterest: reportedNkd != null && reportedNkd.isFinite && reportedNkd >= 0 ? reportedNkd : null,
           currency: _currency(_at(row, cCurrency)),
           isSell: isSell,
           assetType: security?.type,
@@ -739,17 +746,19 @@ class BrokerImportService {
           continue;
         }
         final info = SecuritiesDatabase.byTicker(ticker);
+        final type = t.assetType ?? info?.type ??
+            (t.rawName.toLowerCase().contains('обл') ? AssetType.bond : AssetType.stock);
         await StorageService.addPurchase(Purchase(
           id: const Uuid().v4(),
           date: t.date,
           ticker: ticker.toUpperCase(),
           name: info?.name ?? t.rawName.split(',').first.trim(),
-          type: t.assetType ??
-              info?.type ??
-              (t.rawName.toLowerCase().contains('обл') ? AssetType.bond : AssetType.stock),
+          type: type,
           quantity: t.quantity,
           pricePerUnit: t.pricePerUnit,
           fee: t.fee,
+          accruedInterest: t.accruedInterest,
+          accruedInPrice: type == AssetType.bond || t.accruedInterest != null ? false : null,
           currency: t.currency,
           sector: info?.sector ?? '',
           isSell: t.isSell,

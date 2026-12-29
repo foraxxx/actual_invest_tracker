@@ -19,24 +19,34 @@ enum PeriodFilter { month1, month3, month6, year1, all }
 /// стоимость сейчас и прибыль/убыток (в рублях — базовой валюте статистики)
 class HoldingInfo {
   final double qty;
+  /// Средняя чистая цена облигаций в ₽ на даты сделок; остальных — как раньше.
   final double avgCost;
+  /// Полная себестоимость в валюте сделки для денежной оценки продажи.
+  final double allInAvgCost;
   final double lastPrice; // цена последней сделки (покупки/продажи)
   final double displayPrice; // цена, используемая для оценки стоимости — ручная, если задана, иначе lastPrice
   final bool hasManualPrice;
   final String currency;
   final double costBasisRub;
   final double valueRub;
+  /// Доказанная часть НКД в именно этой оценке (не НКД наугад из
+  /// сегодняшней котировки); null означает, что разбивка неизвестна.
+  final double? accruedValueRub;
+  double? get knownCleanValueRub =>
+      accruedValueRub == null ? null : valueRub - accruedValueRub!;
 
   HoldingInfo({
     required this.qty,
     required this.avgCost,
+    double? allInAvgCost,
     required this.lastPrice,
     required this.displayPrice,
     required this.hasManualPrice,
     required this.currency,
     required this.costBasisRub,
     required this.valueRub,
-  });
+    this.accruedValueRub,
+  }) : allInAvgCost = allInAvgCost ?? avgCost;
 
   double get pnlRub => valueRub - costBasisRub;
   double get pnlPct => costBasisRub == 0 ? 0 : (pnlRub / costBasisRub) * 100;
@@ -161,7 +171,7 @@ class AnalyticsService {
     return StorageService.purchases.where((p) {
       final okDate = start == null || p.date.isAfter(start);
       final okType = type == null || p.type == type;
-      final okSector = sector == null || p.sector == sector;
+      final okSector = sector == null || SectorService.canonicalName(p.sector ?? '') == SectorService.canonicalName(sector);
       return okDate && okType && okSector;
     }).toList()
       ..sort(compareTrades);
@@ -249,7 +259,8 @@ class AnalyticsService {
   static Map<String, double> investedBySector({PeriodFilter f = PeriodFilter.all}) {
     final map = <String, double>{};
     for (final p in filterPurchases(f)) {
-      final key = p.sector?.isNotEmpty == true ? p.sector! : 'Без сектора';
+      final canonical = SectorService.canonicalName(p.sector ?? '');
+      final key = canonical.isNotEmpty ? canonical : 'Без сектора';
       final amount =
           CurrencyService.toRub(p.settlementAmount, p.currency, date: p.date);
       map[key] = (map[key] ?? 0) + (p.isSell ? -amount : amount);
@@ -283,9 +294,11 @@ class AnalyticsService {
     final purchases = _sortedPurchases();
 
     final qty = <String, double>{};
-    final costBasis = <String, double>{}; // в валюте бумаги — для отображения средней цены
+    final costBasis = <String, double>{}; // полный расход в валюте сделки
+    final displayBasis = <String, double>{}; // облигации: чистая цена в ₽ на дату покупки
     final costBasisRub = <String, double>{}; // в рублях, по курсу на дату каждой сделки — для честного P&L
     final lastPrice = <String, double>{};
+    final lastAccrued = <String, double?>{};
     final currencyOf = <String, String>{};
     final typeOf = <String, AssetType>{};
 
@@ -294,10 +307,12 @@ class AnalyticsService {
       final t = p.ticker;
       qty.putIfAbsent(t, () => 0);
       costBasis.putIfAbsent(t, () => 0);
+      displayBasis.putIfAbsent(t, () => 0);
       costBasisRub.putIfAbsent(t, () => 0);
       currencyOf[t] = p.currency;
       typeOf[t] = p.type;
-      lastPrice[t] = p.pricePerUnit;
+      lastPrice[t] = p.dirtyPricePerUnit;
+      lastAccrued[t] = p.knownAccruedPerUnit;
 
       if (p.isSell) {
         final curQty = qty[t]!;
@@ -306,12 +321,19 @@ class AnalyticsService {
           final avgCostPerUnit = costBasis[t]! / curQty;
           final avgCostRubPerUnit = costBasisRub[t]! / curQty;
           costBasis[t] = costBasis[t]! - sellQty * avgCostPerUnit;
+          displayBasis[t] = displayBasis[t]! * (1 - sellQty / curQty);
           costBasisRub[t] = costBasisRub[t]! - sellQty * avgCostRubPerUnit;
         }
         final newQty = curQty - sellQty;
         qty[t] = newQty < 0 ? 0 : newQty;
       } else {
         costBasis[t] = costBasis[t]! + p.quantity * p.pricePerUnit + p.fee;
+        // Не смешиваем цену без НКД с фактическим денежным расходом.
+        // Старую сделку без сведений о составе цены не корректируем наугад.
+        final displayAmount = p.type == AssetType.bond
+            ? CurrencyService.toRub(p.cleanTradeAmount ?? p.settlementAmount, p.currency, date: p.date)
+            : p.settlementAmount;
+        displayBasis[t] = displayBasis[t]! + displayAmount;
         costBasisRub[t] = costBasisRub[t]! +
             CurrencyService.toRub(p.quantity * p.pricePerUnit + p.fee, p.currency, date: p.date);
         qty[t] = qty[t]! + p.quantity;
@@ -322,27 +344,51 @@ class AnalyticsService {
     qty.forEach((ticker, q) {
       if (q <= 1e-9) return;
       final cur = currencyOf[ticker] ?? 'RUB';
-      final avgCost = costBasis[ticker]! / q;
+      final avgCost = displayBasis[ticker]! / q;
       final lastPx = lastPrice[ticker] ?? avgCost;
-      final manualPx = date == null
-          ? ManualPriceService.get(ticker)
-          : ManualPriceService.priceAt(ticker, date);
+      final manualPoint = date == null
+          ? ManualPriceService.latestPoint(ticker)
+          : ManualPriceService.pointAt(ticker, date);
+      final manualPx = manualPoint?.price;
       // На прошлую дату — цена закрытия биржи того дня, если история уже
       // загружена; иначе, как раньше, цена последней сделки.
       final officialCurrencyRub = _currencyPositionRub(ticker, typeOf[ticker], date: date);
-      final onlineRub = officialCurrencyRub ?? (date == null ? priceFor(ticker) : null);
-      final displayPx = onlineRub ??
-          (date == null ? (manualPx ?? lastPx) :
-              (manualPx ?? PortfolioHistoryService.priceAt(ticker, date) ?? lastPx));
+      final online = date == null && OnlineSettingsService.enabled
+          ? OnlinePriceService.get(ticker) : null;
+      final onlineRub = officialCurrencyRub ?? online?.price;
+      final historyPx = date != null && manualPx == null
+          ? PortfolioHistoryService.priceAt(ticker, date) : null;
+      final displayPx = onlineRub ?? manualPx ?? historyPx ?? lastPx;
+      final valueRub = onlineRub != null ? q * onlineRub
+          : CurrencyService.toRubMarket(q * displayPx, cur, date: date);
+      double? accruedValueRub;
+      if (typeOf[ticker] == AssetType.bond) {
+        if (onlineRub != null) {
+          final accrued = online?.accruedRubPerUnit;
+          if (accrued != null) accruedValueRub = q * accrued;
+        } else {
+          // Только часть той цены, которая реально выбрана выше. Ручная
+          // неизвестная цена не заимствует разбивку даже у равной сделки.
+          final accrued = manualPx != null ? manualPoint!.accruedPerUnit
+              : historyPx != null ? null : lastAccrued[ticker];
+          if (accrued != null) {
+            accruedValueRub = CurrencyService.toRubMarket(q * accrued, cur, date: date);
+          }
+        }
+        if (accruedValueRub != null && (!accruedValueRub.isFinite ||
+            accruedValueRub < 0 || accruedValueRub > valueRub + 1e-8)) accruedValueRub = null;
+      }
       result[ticker] = HoldingInfo(
         qty: q,
         avgCost: avgCost,
+        allInAvgCost: costBasis[ticker]! / q,
         lastPrice: lastPx,
         displayPrice: displayPx,
         hasManualPrice: manualPx != null,
         currency: cur,
         costBasisRub: costBasisRub[ticker]!,
-        valueRub: onlineRub != null ? q * onlineRub : CurrencyService.toRubMarket(q * displayPx, cur, date: date),
+        valueRub: valueRub,
+        accruedValueRub: accruedValueRub,
       );
     });
     return result;
@@ -736,7 +782,7 @@ class AnalyticsService {
       costBasisRub.putIfAbsent(t, () => 0);
       currencyOf[t] = p.currency;
       typeOf[t] = p.type;
-      lastPrice[t] = p.pricePerUnit;
+      lastPrice[t] = p.dirtyPricePerUnit;
 
       if (p.isSell) {
         final curQty = qty[t]!;

@@ -27,7 +27,9 @@ import '../services/storage_service.dart';
 /// нужна на странице «Сделки», где нажатие на сделку теперь открывает правку.
 Future<void> showEditTradeSheet(BuildContext context, Purchase trade, {bool withTickerLink = false}) {
   final qtyCtrl = TextEditingController(text: _num(trade.quantity));
-  final sumCtrl = TextEditingController(text: (trade.quantity * trade.pricePerUnit).toStringAsFixed(2));
+  final initialSum = trade.quantity * trade.pricePerUnit;
+  final sumCtrl = TextEditingController(text: initialSum.toStringAsFixed(2));
+  var sumEdited = false;
   final feeCtrl = TextEditingController(text: _num(trade.fee));
   final noteCtrl = TextEditingController(text: trade.note ?? '');
   bool isSell = trade.isSell;
@@ -44,7 +46,9 @@ Future<void> showEditTradeSheet(BuildContext context, Purchase trade, {bool with
       builder: (ctx, setSheetState) {
         final keyboard = MediaQuery.of(ctx).viewInsets.bottom;
         final qty = parse(qtyCtrl) ?? 0;
-        final sum = parse(sumCtrl) ?? 0;
+        // Отображение округлено до копеек, но правка только заметки/даты
+        // не должна менять точную стоимость и терять сохранённый НКД.
+        final sum = sumEdited ? (parse(sumCtrl) ?? 0) : initialSum;
         final perUnit = qty > 0 ? sum / qty : 0.0;
 
         Future<void> save() async {
@@ -73,12 +77,31 @@ Future<void> showEditTradeSheet(BuildContext context, Purchase trade, {bool with
           final oldDate = trade.date;
           final oldPrice = trade.pricePerUnit;
           final previousPlanId = trade.planId;
+          final savedUnitPrice = !sumEdited && qty == trade.quantity ? trade.pricePerUnit : perUnit;
+          final sameDay = date.year == trade.date.year && date.month == trade.date.month && date.day == trade.date.day;
+          final wasClean = trade.type == AssetType.bond && (trade.accruedInPrice == false ||
+              (trade.accruedInPrice == null && trade.accruedInterest == null &&
+                  trade.note == 'Импорт из отчёта брокера'));
+          final keepAccrued = sameDay && isSell == trade.isSell && qty == trade.quantity &&
+              savedUnitPrice == trade.pricePerUnit && currency == trade.currency &&
+              (trade.accruedInPrice == true || fee == trade.fee);
+          if (!keepAccrued) {
+            // После финансового редактирования состав старой цены уже
+            // неизвестен. Не переносим НКД с другой даты/суммы автоматически.
+            trade
+              ..accruedInterest = null
+              ..accruedInPrice = wasClean ? false : null;
+          } else if (wasClean && trade.accruedInPrice == null) {
+            // Из старого импорта известна чистая цена, но не сумма НКД.
+            // Сохраняем этот факт независимо от редактируемой заметки.
+            trade.accruedInPrice = false;
+          }
 
           trade
             ..isSell = isSell
             ..date = date
             ..quantity = qty
-            ..pricePerUnit = perUnit
+            ..pricePerUnit = savedUnitPrice
             ..fee = fee
             ..currency = currency
             ..note = noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim();
@@ -163,7 +186,10 @@ Future<void> showEditTradeSheet(BuildContext context, Purchase trade, {bool with
                       controller: sumCtrl,
                       label: 'Сумма всех бумаг',
                       number: true,
-                      onChanged: (_) => setSheetState(() => error = null),
+                      onChanged: (_) => setSheetState(() {
+                        sumEdited = true;
+                        error = null;
+                      }),
                     ),
                   ),
                 ],
@@ -286,6 +312,7 @@ Future<void> _movePricePoint(Purchase trade, {required DateTime oldDate, require
   // Новая цена — только если правдоподобна, как и при вводе сделки: иначе
   // опечатка переоценила бы всю позицию в графике портфеля.
   if (PriceSanityService.canRecordAsMarketPrice(ticker, trade.pricePerUnit)) {
-    await ManualPriceService.setAt(ticker, trade.date, trade.pricePerUnit);
+    await ManualPriceService.setAt(ticker, trade.date, trade.pricePerUnit,
+      accruedPerUnit: trade.accruedIncludedInPricePerUnit);
   }
 }

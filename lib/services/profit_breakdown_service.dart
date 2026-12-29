@@ -18,8 +18,8 @@ class ProfitBreakdown {
   final Map<String, double> couponsByTicker;
   final Map<String, double> dividendsByTicker;
 
-  /// Бумага → комиссии брокера вместе с НКД облигаций (в отчёте брокера они
-  /// идут одной суммой). Положительное число — расход.
+  /// Бумага → комиссии, НКД сделок и подтверждённая разница НКД
+  /// в оценках на границах периода. Положительное число — расход.
   final Map<String, double> feesByTicker;
 
   /// Бумага → налог, удержанный с купонов и дивидендов.
@@ -80,18 +80,33 @@ class ProfitBreakdownService {
       if (!inPeriod(p.date)) continue;
       final amount = CurrencyService.toRub(p.settlementAmount, p.currency, date: p.date);
       add(price, p.ticker, p.isSell ? amount : -amount);
-      final fee = CurrencyService.toRub(p.fee, p.currency, date: p.date);
+      // В импорте НКД уже в fee, в автоподстановленной грязной цене —
+      // в pricePerUnit. Относим подтверждённый НКД к той же отдельной
+      // строке расходов, не меняя общий денежный поток и итог прибыли.
+      final adjustment = p.hasKnownAccruedInterest && p.accruedInPrice!
+          ? p.fee + (p.isSell ? -p.accruedInterest! : p.accruedInterest!)
+          : p.fee;
+      final fee = CurrencyService.toRub(adjustment, p.currency, date: p.date);
       if (fee.abs() > 0.005) {
         add(fees, p.ticker, fee);
         add(price, p.ticker, fee);
       }
     }
+    // Рост чистой цены не должен включать известный остаток НКД в
+    // оценке. Переносим эту часть в отдельную строку с противоположным
+    // знаком: вычитать положительный НКД на конец периода нельзя, это
+    // часть нашего актива. Не делаем вымышленную разбивку старой цены.
+    void addValuation(String ticker, HoldingInfo holding, double sign) {
+      add(price, ticker, sign * (holding.knownCleanValueRub ?? holding.valueRub));
+      final accrued = holding.accruedValueRub;
+      if (accrued != null && accrued != 0) add(fees, ticker, -sign * accrued);
+    }
     for (final e in AnalyticsService.currentHoldings().entries) {
-      add(price, e.key, e.value.valueRub);
+      addValuation(e.key, e.value, 1);
     }
     if (start != null) {
       for (final e in AnalyticsService.holdingsAt(date: start).entries) {
-        add(price, e.key, -e.value.valueRub);
+        addValuation(e.key, e.value, -1);
       }
     }
     price.removeWhere((_, v) => v.abs() < 0.5);

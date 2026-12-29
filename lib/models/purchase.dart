@@ -41,7 +41,7 @@ class Purchase extends HiveObject {
   double pricePerUnit;
 
   @HiveField(7)
-  double fee; // комиссия брокера
+  double fee; // комиссия/денежная поправка, у импорта также signed НКД
 
   @HiveField(8)
   String currency;
@@ -74,6 +74,64 @@ class Purchase extends HiveObject {
   @HiveField(13)
   double? planQuantity;
 
+  /// Достоверный НКД ВСЕЙ операции в валюте сделки, уплаченный при
+  /// покупке/полученный при продаже. null = неизвестен, а не ноль.
+  /// Старые денежные поля не переписываем: НКД уже находится либо в
+  /// pricePerUnit (биржевая автоподстановка), либо в fee (импорт брокера).
+  @HiveField(14)
+  double? accruedInterest;
+
+  /// true: НКД включён в pricePerUnit; false: цена чистая, НКД в fee
+  /// (сумма НКД может быть неизвестна). У старых операций оба поля отсутствуют.
+  @HiveField(15)
+  bool? accruedInPrice;
+
+  bool get hasKnownAccruedInterest {
+    final accrued = accruedInterest;
+    final inPrice = accruedInPrice;
+    if (type != AssetType.bond || accrued == null || inPrice == null ||
+        !accrued.isFinite || accrued < 0) return false;
+    return inPrice ? accrued <= quantity * pricePerUnit + 1e-8 : true;
+  }
+
+  /// Чистая стоимость бумаг без НКД и комиссии, когда состав операции
+  /// известен. Старый импорт помечался специальной заметкой и всегда
+  /// записывал уже чистую цену; отдельный размер НКД из неё не выводим.
+  /// Для прочих старых сделок способ ввода цены не установлен.
+  double? get cleanTradeAmount {
+    if (type != AssetType.bond) return null;
+    final amount = quantity * pricePerUnit;
+    if (accruedInPrice == false) return amount;
+    if (hasKnownAccruedInterest) {
+      return (amount - accruedInterest!).clamp(0, double.infinity).toDouble();
+    }
+    if (accruedInterest == null && accruedInPrice == null &&
+        note == 'Импорт из отчёта брокера') return amount;
+    return null;
+  }
+
+  /// Известный НКД на штуку, независимо от места его включения.
+  double? get knownAccruedPerUnit => hasKnownAccruedInterest && quantity > 0
+      ? accruedInterest! / quantity : null;
+
+  /// Часть НКД, уже находящаяся в записанной цене pricePerUnit. Именно
+  /// эту разбивку можно сохранить вместе с точкой такой цены.
+  double? get accruedIncludedInPricePerUnit =>
+      accruedInPrice == true ? knownAccruedPerUnit : null;
+
+  /// Цена с известным НКД для оценки по последней сделке, если биржа
+  /// недоступна. Новый НКД на другую дату не прогнозируем.
+  double get dirtyPricePerUnit => hasKnownAccruedInterest && !accruedInPrice! && quantity > 0
+      ? pricePerUnit + accruedInterest! / quantity : pricePerUnit;
+
+  /// Отдельная комиссия (без НКД) при доказанном составе операции.
+  /// У старого импорта неизвестна раздельная сумма, хотя цена чистая.
+  double? get brokerCommission {
+    if (!hasKnownAccruedInterest) return type == AssetType.bond ? null : fee;
+    return accruedInPrice! ? fee : fee + (isSell ? accruedInterest! : -accruedInterest!);
+  }
+
+
   /// Сколько бумаг сделки фактически идёт в план: не больше самой сделки,
   /// даже если её потом отредактировали и уменьшили.
   double get quantityInPlan {
@@ -97,6 +155,8 @@ class Purchase extends HiveObject {
     this.isSell = false,
     this.planId,
     this.planQuantity,
+    this.accruedInterest,
+    this.accruedInPrice,
   });
 
   /// Знаковое количество: продажа уменьшает позицию
@@ -134,6 +194,8 @@ class Purchase extends HiveObject {
         isSell: isSell,
         planId: planId,
         planQuantity: planQuantity,
+        accruedInterest: accruedInterest,
+        accruedInPrice: accruedInPrice,
       );
 }
 

@@ -69,9 +69,9 @@ class SecuritiesDatabase {
     SecurityInfo(ticker: 'SU26234RMFS9', name: 'ОФЗ 26234', type: AssetType.bond, sector: 'Гособлигации'),
 
     // --- Корпоративные облигации ---
-    SecurityInfo(ticker: 'RU000A1023T8', name: 'Роснефть облигации', type: AssetType.bond, sector: 'Корп. облигации'),
-    SecurityInfo(ticker: 'RU000A105EX7', name: 'Сбербанк облигации', type: AssetType.bond, sector: 'Корп. облигации'),
-    SecurityInfo(ticker: 'RU000A106R95', name: 'Газпром капитал', type: AssetType.bond, sector: 'Корп. облигации'),
+    SecurityInfo(ticker: 'RU000A1023T8', name: 'Роснефть облигации', type: AssetType.bond, sector: 'Корпоративные облигации'),
+    SecurityInfo(ticker: 'RU000A105EX7', name: 'Сбербанк облигации', type: AssetType.bond, sector: 'Корпоративные облигации'),
+    SecurityInfo(ticker: 'RU000A106R95', name: 'Газпром капитал', type: AssetType.bond, sector: 'Корпоративные облигации'),
 
     // --- Фонды (ETF/БПИФ) ---
     SecurityInfo(ticker: 'SBMX', name: 'Sber — Индекс МосБиржи', type: AssetType.etf, sector: 'Фонды акций'),

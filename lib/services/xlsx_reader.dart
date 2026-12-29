@@ -83,7 +83,7 @@ class XlsxReader {
         if (column + 1 > maxColumns) maxColumns = column + 1;
       }
 
-      final list = List<String>.filled(maxColumns, '');
+      final list = List<String>.filled(maxColumns, '', growable: true);
       cells.forEach((index, value) {
         if (index < list.length) list[index] = value;
       });

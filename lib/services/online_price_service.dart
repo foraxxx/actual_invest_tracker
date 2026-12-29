@@ -16,6 +16,16 @@ class OnlinePrice {
   final String? bondFaceUnit;
   final String? tradingCurrency;
 
+  /// Достоверная часть НКД в этой же сохранённой грязной цене, ₽/шт.
+  /// Старый кэш и расчётный/пропущенный НКД остаются неизвестными.
+  final double? accruedRubPerUnit;
+
+  static double? _validAccrued(Object? raw, double price) {
+    final accrued = raw is num ? raw.toDouble() : null;
+    return accrued != null && accrued.isFinite && accrued >= 0 &&
+        price.isFinite && accrued <= price ? accrued : null;
+  }
+
   /// Закрытие прошлого торгового дня — для изменения «за сегодня».
   final double? prevClose;
 
@@ -27,6 +37,7 @@ class OnlinePrice {
     this.lotSize = 1,
     this.bondFaceUnit,
     this.tradingCurrency,
+    this.accruedRubPerUnit,
     this.prevClose,
   });
 
@@ -39,6 +50,7 @@ class OnlinePrice {
         'l': lotSize,
         if (bondFaceUnit != null) 'faceUnit': bondFaceUnit,
         if (tradingCurrency != null) 'tradingCurrency': tradingCurrency,
+        if (accruedRubPerUnit != null) 'accruedRubPerUnit': accruedRubPerUnit,
         if (prevClose != null) 'c': prevClose,
       };
 
@@ -56,6 +68,7 @@ class OnlinePrice {
       board: '${j['b'] ?? ''}',
       bondFaceUnit: j['faceUnit'] as String?,
       tradingCurrency: j['tradingCurrency'] as String?,
+      accruedRubPerUnit: _validAccrued(j['accruedRubPerUnit'], p),
       lotSize: ((j['l'] as num?)?.round() ?? 1).clamp(1, 1000000).toInt(),
       prevClose: (j['c'] as num?)?.toDouble(),
     );
@@ -113,6 +126,11 @@ class OnlinePriceService {
       final currency = q.tradingCurrency?.trim() ?? '';
       // На неполный ответ не меняем уже известные метаданные этой бумаги.
       final old = (q.isBond && face.isEmpty) || currency.isEmpty ? get(ticker) : null;
+      final bond = q.bondPrice;
+      final accrued = q.isBond && bond != null && !bond.estimated &&
+          (bond.totalRub - q.price).abs() <= 1e-6
+          ? OnlinePrice._validAccrued(bond.accruedRub, q.price) : null;
+      // Не переносим разбивку НКД со старой цены на новый неполный ответ.
       entries[ticker.toUpperCase()] = jsonEncode(OnlinePrice(
         price: q.price,
         fetchedAt: q.fetchedAt,
@@ -120,6 +138,7 @@ class OnlinePriceService {
         board: q.board,
         bondFaceUnit: q.isBond ? (face.isNotEmpty ? face : old?.bondFaceUnit) : null,
         tradingCurrency: currency.isNotEmpty ? currency : old?.tradingCurrency,
+        accruedRubPerUnit: accrued,
         lotSize: q.lotSize,
         prevClose: q.prevClose,
       ).toJson());

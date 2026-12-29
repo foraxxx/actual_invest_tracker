@@ -188,6 +188,8 @@ class BackupService {
         // Пишется только когда в план засчитана часть сделки: у
         // остальных ключа нет, и файл читается и старыми версиями.
         if (p.planQuantity != null) 'planQuantity': p.planQuantity,
+        if (p.accruedInterest != null) 'accruedInterest': p.accruedInterest,
+        if (p.accruedInPrice != null) 'accruedInPrice': p.accruedInPrice,
       };
 
   static Map<String, dynamic> _incomeJson(Income i) => {
@@ -471,10 +473,12 @@ class BackupService {
         final ticker = entry.key as String;
         for (final point in (entry.value as List)) {
           final map = point as Map<String, dynamic>;
+          final price = (map['price'] as num).toDouble();
           await ManualPriceService.setAt(
             ticker,
             DateTime.parse(map['date']),
-            (map['price'] as num).toDouble(),
+            price,
+            accruedPerUnit: PricePoint.validAccrued(map['accruedPerUnit'], price),
           );
         }
       }
@@ -659,6 +663,15 @@ class BackupService {
       if (quantity <= 0 || price < 0 || !quantity.isFinite || !price.isFinite || !fee.isFinite) {
         throw FormatException('Некорректная сделка ${p['ticker'] ?? ''}');
       }
+      final rawAccrued = p['accruedInterest'];
+      final rawLocation = p['accruedInPrice'];
+      if ((rawLocation != null && rawLocation is! bool) ||
+          (rawAccrued == null && rawLocation == true) ||
+          (rawAccrued != null && (rawAccrued is! num ||
+            !rawAccrued.isFinite || rawAccrued < 0 || rawLocation is! bool ||
+            (rawLocation == true && rawAccrued > quantity * price + 1e-8)))) {
+        throw FormatException('Некорректный НКД сделки ${p['ticker'] ?? ''}');
+      }
       importedPurchases.add(Purchase(
         id: p['id'],
         date: DateTime.parse(p['date']),
@@ -675,6 +688,8 @@ class BackupService {
         planId: p['planId'],
         // Бэкапы до появления поля его не содержат — это «вся сделка».
         planQuantity: (p['planQuantity'] as num?)?.toDouble(),
+        accruedInterest: (rawAccrued as num?)?.toDouble(),
+        accruedInPrice: rawLocation as bool?,
       ));
     }
 

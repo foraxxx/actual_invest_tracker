@@ -6,14 +6,27 @@ import 'package:hive_flutter/hive_flutter.dart';
 class PricePoint {
   final DateTime date;
   final double price;
-  const PricePoint({required this.date, required this.price});
+  /// Только подтверждённая часть этой фактической грязной цены, в её
+  /// валюте за штуку. Обычная ручная/старая цена не содержит разбивки.
+  final double? accruedPerUnit;
+  const PricePoint({required this.date, required this.price, this.accruedPerUnit});
 
-  Map<String, dynamic> toJson() => {'date': date.toIso8601String(), 'price': price};
+  static double? validAccrued(Object? raw, double price) {
+    final value = raw is num ? raw.toDouble() : null;
+    return value != null && value.isFinite && value >= 0 &&
+        price.isFinite && value <= price ? value : null;
+  }
 
-  factory PricePoint.fromJson(Map<String, dynamic> j) => PricePoint(
-        date: DateTime.parse(j['date'] as String),
-        price: (j['price'] as num).toDouble(),
-      );
+  Map<String, dynamic> toJson() => {
+    'date': date.toIso8601String(), 'price': price,
+    if (accruedPerUnit != null) 'accruedPerUnit': accruedPerUnit,
+  };
+
+  factory PricePoint.fromJson(Map<String, dynamic> j) {
+    final price = (j['price'] as num).toDouble();
+    return PricePoint(date: DateTime.parse(j['date'] as String), price: price,
+      accruedPerUnit: validAccrued(j['accruedPerUnit'], price));
+  }
 }
 
 /// Вручную указанная "текущая цена" бумаги, с историей по датам ввода.
@@ -69,9 +82,11 @@ class ManualPriceService {
   }
 
   /// Текущая (последняя по дате) ручная цена, или null, если ещё не задавалась.
-  static double? get(String ticker) {
+  static double? get(String ticker) => latestPoint(ticker)?.price;
+
+  static PricePoint? latestPoint(String ticker) {
     final h = _history(ticker);
-    return h.isEmpty ? null : h.last.price;
+    return h.isEmpty ? null : h.last;
   }
 
   /// Вся история цен по тикеру, отсортированная по дате (от старых к новым).
@@ -79,7 +94,9 @@ class ManualPriceService {
 
   /// Последняя известная ручная цена на дату [date] или раньше.
   /// Возвращает null, если на эту дату (и раньше) ручных цен ещё не было.
-  static double? priceAt(String ticker, DateTime date) {
+  static double? priceAt(String ticker, DateTime date) => pointAt(ticker, date)?.price;
+
+  static PricePoint? pointAt(String ticker, DateTime date) {
     final points = _history(ticker);
     PricePoint? best;
     for (final p in points) {
@@ -89,7 +106,7 @@ class ManualPriceService {
         break;
       }
     }
-    return best?.price;
+    return best;
   }
 
   /// Добавляет/обновляет точку цены на сегодняшнюю дату. Если сегодня цена
@@ -99,12 +116,13 @@ class ManualPriceService {
   /// Добавляет/обновляет точку цены на произвольную дату (используется, в
   /// частности, при импорте бэкапа). Точка на ту же календарную дату
   /// перезаписывается.
-  static Future<void> setAt(String ticker, DateTime date, double price) async {
+  static Future<void> setAt(String ticker, DateTime date, double price, {double? accruedPerUnit}) async {
     final t = ticker.toUpperCase();
     final day = _dayOnly(date);
     final points = _history(t);
     points.removeWhere((p) => _dayOnly(p.date) == day);
-    points.add(PricePoint(date: day, price: price));
+    points.add(PricePoint(date: day, price: price,
+      accruedPerUnit: PricePoint.validAccrued(accruedPerUnit, price)));
     await _saveHistory(t, points);
     version.value++;
   }

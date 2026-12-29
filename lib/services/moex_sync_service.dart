@@ -314,7 +314,7 @@ class MoexSyncService with WidgetsBindingObserver {
 
       var sector = upper.startsWith('SU')
           ? 'Государственные облигации'
-          : 'Корпоративные облигации';
+          : SectorService.corporateBonds;
       try {
         // Связь выпуска с эмитентом подтверждается точным emitent_id.
         await MoexService.issuerInfoFor(upper);

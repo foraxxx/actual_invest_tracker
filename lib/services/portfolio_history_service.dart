@@ -279,7 +279,7 @@ class PortfolioHistoryService {
         final dayEnd = DateTime(date.year, date.month, date.day, 23, 59, 59);
         while (ti < list.length && !list[ti].date.isAfter(dayEnd)) {
           quantity += list[ti].signedQuantity;
-          lastTradePrice = list[ti].pricePerUnit;
+          lastTradePrice = list[ti].dirtyPricePerUnit;
           ti++;
         }
         while (pi < points.length && !points[pi].key.isAfter(date)) {

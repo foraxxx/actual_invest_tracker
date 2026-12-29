@@ -1542,7 +1542,7 @@ class _TickerDetailScreenState extends State<TickerDetailScreen> {
     final priceCtrl = TextEditingController(
       // В поле показываем цену по общему формату, но точная исходная цена
       // участвует в расчёте и сохранении до ручного редактирования.
-      text: knownPrice != null ? priceInput.fill(knownPrice, type: type) : '',
+      text: knownPrice != null ? priceInput.fill(knownPrice, type: type, quote: quote, currency: currency, rubRate: tradeRate) : '',
     );
     final feeCtrl = TextEditingController(text: '0');
     final noteCtrl = TextEditingController();
@@ -1673,6 +1673,8 @@ class _TickerDetailScreenState extends State<TickerDetailScreen> {
                     final q = enteredLots * lotSize.toDouble();
                     final pr = enteredPrice;
                     final f = double.tryParse(feeCtrl.text.replaceAll(',', '.')) ?? 0;
+                    final accrued = priceInput.accruedInterestFor(priceCtrl.text,
+                        type: type, ticker: ticker, currency: currency, date: date, quantity: q);
                     final purchase = Purchase(
                       id: const Uuid().v4(),
                       date: date,
@@ -1682,6 +1684,8 @@ class _TickerDetailScreenState extends State<TickerDetailScreen> {
                       quantity: q,
                       pricePerUnit: pr,
                       fee: f,
+                      accruedInterest: accrued,
+                      accruedInPrice: accrued == null ? null : true,
                       currency: currency,
                       sector: sector,
                       isSell: isSell,
@@ -1693,7 +1697,8 @@ class _TickerDetailScreenState extends State<TickerDetailScreen> {
                     // остаётся внутри сделки и не переоценивает всю позицию
                     // в истории портфеля.
                     if (PriceSanityService.canRecordAsMarketPrice(ticker, pr)) {
-                      await ManualPriceService.setAt(ticker, date, pr);
+                      await ManualPriceService.setAt(ticker, date, pr,
+                          accruedPerUnit: purchase.accruedIncludedInPricePerUnit);
                     }
                     if (!isSell) {
                       Plan? plan;
