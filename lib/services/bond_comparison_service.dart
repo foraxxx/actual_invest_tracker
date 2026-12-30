@@ -229,6 +229,91 @@ class BondComparisonService {
     );
   }
 
+  /// A regular annual payment frequency, not the number of dates remaining
+  /// before maturity. Prefer a reported coupon period and check it against
+  /// available future dates. Without a usable period, require a consistent
+  /// calendar cadence in at least three dates of a complete schedule. An
+  /// ambiguous four-week/February period, irregular schedule or missing data
+  /// is not rounded/clamped to an invented frequency.
+  static int? annualCouponFrequency(
+    MoexQuote quote,
+    Iterable<MoexPayout> schedule, {
+    DateTime? now,
+  }) {
+    final today = CbrFxService.moscowDay(now);
+    final maturity =
+        quote.matDate == null ? null : CbrFxService.calendarDay(quote.matDate!);
+    if (maturity != null && !maturity.isAfter(today)) return null;
+
+    var complete = true;
+    final unique = <DateTime>{};
+    for (final row in schedule) {
+      if (!row.scheduleSourceComplete) complete = false;
+      if (row.kind != 'Купон') continue;
+      if (!row.dateKnown) {
+        complete = false;
+        continue;
+      }
+      final date = CbrFxService.calendarDay(row.date);
+      if (date.isAfter(today) &&
+          (maturity == null || !date.isAfter(maturity))) {
+        unique.add(date);
+      }
+    }
+    final dates = unique.toList()..sort();
+    final gaps = [
+      for (var i = 1; i < dates.length; i++)
+        dates[i].difference(dates[i - 1]).inDays,
+    ];
+
+    final period = quote.couponPeriodDays;
+    final reported =
+        period == null || period < 30 ? null : _regularFrequency(period);
+    if (reported != null) {
+      // A shortened final coupon or missing intervening dates could make the
+      // schedule irregular/incomplete. Avoid suggesting it is regular then.
+      return gaps.every((gap) => _regularFrequency(gap) == reported)
+          ? reported
+          : null;
+    }
+    if (period != null && period > 0 && period != 28 && period != 29) {
+      return null;
+    }
+    if (!complete || gaps.length < 2) return null;
+    final frequency = _regularFrequency(gaps.first);
+    if (frequency == null ||
+        gaps.any((gap) => _regularFrequency(gap) != frequency) ||
+        (period != null &&
+            period > 0 &&
+            _regularFrequency(period) != frequency)) {
+      return null;
+    }
+    final months = 12 ~/ frequency;
+    for (var i = 1; i < dates.length; i++) {
+      // Don't confuse approximate fixed intervals or a partial list with a
+      // confirmed calendar cadence. Typical month-end dates are allowed.
+      final a = dates[i - 1];
+      final b = dates[i];
+      if ((b.year - a.year) * 12 + b.month - a.month != months ||
+          (a.day - b.day).abs() > 5) {
+        return null;
+      }
+    }
+    // Several exactly 28/29-day gaps may be four-week rather than monthly.
+    if (frequency == 12 && gaps.every((gap) => gap < 30)) return null;
+    return frequency;
+  }
+
+  static int? _regularFrequency(int days) {
+    if (days >= 360 && days <= 370) return 1;
+    if (days >= 178 && days <= 188) return 2;
+    if (days >= 118 && days <= 126) return 3;
+    if (days >= 88 && days <= 95) return 4;
+    if (days >= 58 && days <= 64) return 6;
+    if (days >= 28 && days <= 32) return 12;
+    return null;
+  }
+
   static bool _positive(double? value) =>
       value != null && value.isFinite && value > 0;
 

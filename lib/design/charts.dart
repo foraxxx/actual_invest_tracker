@@ -1388,30 +1388,48 @@ class _DonutChartState extends State<DonutChart> with TickerProviderStateMixin {
                       key: ValueKey(_selected),
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
-                          sel?.key ?? widget.centerLabel,
-                          textAlign: TextAlign.center,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: context.dim),
+                        // The selected label must fit the actual centre of
+                        // the ring, without a lone final letter on a new line.
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            sel?.key ?? widget.centerLabel,
+                            key: const ValueKey('donut-center-label'),
+                            textAlign: TextAlign.center,
+                            maxLines: 1,
+                            softWrap: false,
+                            style: TextStyle(
+                                fontSize: 11.5, fontWeight: FontWeight.w600, color: context.dim),
+                          ),
                         ),
                         const SizedBox(height: 3),
-                        Text(
-                          widget.valueFormatter(sel?.value ?? total),
-                          textAlign: TextAlign.center,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, letterSpacing: -0.5),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            widget.valueFormatter(sel?.value ?? total),
+                            key: const ValueKey('donut-center-value'),
+                            textAlign: TextAlign.center,
+                            maxLines: 1,
+                            softWrap: false,
+                            style: const TextStyle(
+                                fontSize: 17, fontWeight: FontWeight.w700, letterSpacing: -0.5),
+                          ),
                         ),
                         if (sel != null && total > 0)
                           Padding(
                             padding: const EdgeInsets.only(top: 2),
-                            child: Text(
-                              '${(sel.value / total * 100).toStringAsFixed(1)}%',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.chartAt(_selected),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                '${(sel.value / total * 100).toStringAsFixed(1)}%',
+                                key: const ValueKey('donut-center-percent'),
+                                maxLines: 1,
+                                softWrap: false,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.chartAt(_selected),
+                                ),
                               ),
                             ),
                           ),
@@ -1431,6 +1449,8 @@ class _DonutChartState extends State<DonutChart> with TickerProviderStateMixin {
           children: [
             for (int i = 0; i < entries.length; i++)
               GestureDetector(
+                key: ValueKey('donut-legend-${entries[i].key}'),
+                behavior: HitTestBehavior.opaque,
                 onTap: () => _select_(i),
                 child: AnimatedContainer(
                   duration: AppDuration.fast,
@@ -1454,21 +1474,32 @@ class _DonutChartState extends State<DonutChart> with TickerProviderStateMixin {
                         decoration: BoxDecoration(color: AppColors.chartAt(i), shape: BoxShape.circle),
                       ),
                       const SizedBox(width: 6),
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 130),
-                        child: Text(
-                          entries[i].key,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: _selected == i ? FontWeight.w700 : FontWeight.w600,
+                      // Let a long label use the available width of the
+                      // wrap row first. Reserve the percentage at its normal
+                      // size; scale down only the name when it still cannot fit.
+                      Flexible(
+                        fit: FlexFit.loose,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            entries[i].key,
+                            key: ValueKey('donut-legend-label-${entries[i].key}'),
+                            maxLines: 1,
+                            softWrap: false,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: _selected == i ? FontWeight.w700 : FontWeight.w600,
+                            ),
                           ),
                         ),
                       ),
                       const SizedBox(width: 5),
                       Text(
                         total > 0 ? '${(entries[i].value / total * 100).toStringAsFixed(0)}%' : '0%',
+                        key: ValueKey('donut-legend-percent-${entries[i].key}'),
+                        maxLines: 1,
+                        softWrap: false,
                         style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: context.dim),
                       ),
                     ],

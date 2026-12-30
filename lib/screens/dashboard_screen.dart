@@ -655,6 +655,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
             _AllocationMode.sectors => '$allocCount ${Fmt.plural(allocCount, 'сектор', 'сектора', 'секторов')}',
             _AllocationMode.currencies => '$allocCount ${Fmt.plural(allocCount, 'группа', 'группы', 'групп')}',
           },
+          maxLines: 1,
+          softWrap: false,
           style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: context.dim),
         ),
         collapsed: allocCollapsed,
@@ -1591,7 +1593,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
     Widget Function()? preview,
   }) {
     final withPreview = AppearanceService.sectionPreview == SectionPreview.preview;
-    final header = Row(
+    final fitAllocation = id == _secAlloc;
+    final titleText = Text(
+      title,
+      maxLines: fitAllocation ? 1 : 2,
+      softWrap: fitAllocation ? false : null,
+      overflow: fitAllocation ? TextOverflow.visible : TextOverflow.ellipsis,
+      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+    );
+    Widget buildHeader(Widget? headerTrailing) => Row(
       children: [
         Container(
           width: 32,
@@ -1607,12 +1617,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-              ),
+              if (fitAllocation)
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: titleText,
+                )
+              else
+                titleText,
               const SizedBox(height: 1),
               Text(
                 subtitle,
@@ -1623,9 +1635,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ],
           ),
         ),
-        if (trailing != null) ...[
+        if (headerTrailing != null) ...[
           const SizedBox(width: 8),
-          trailing,
+          headerTrailing,
         ],
         const SizedBox(width: 2),
         AnimatedRotation(
@@ -1635,6 +1647,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
       ],
     );
+
+    // At large accessibility text sizes the allocation count must not take
+    // all of the title's width. Other section headers keep their existing UI.
+    final header = fitAllocation && trailing != null
+        ? LayoutBuilder(builder: (context, constraints) => buildHeader(
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: constraints.maxWidth * 0.30),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: trailing,
+                ),
+              ),
+            ))
+        : buildHeader(trailing);
 
     return AppCard(
       padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
@@ -1670,10 +1697,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ..sort((a, b) => b.value.compareTo(a.value));
     final total = entries.fold(0.0, (s, e) => s + e.value);
     if (total <= 0) return const SizedBox.shrink();
-    final top = entries.take(3).map((e) {
-      final name = e.key.length > 14 ? '${e.key.substring(0, 13)}…' : e.key;
-      return '$name ${(e.value / total * 100).toStringAsFixed(0)}%';
-    }).join(' · ');
+    final labelStyle = TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: context.dim);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1696,11 +1720,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
         ),
         const SizedBox(height: 6),
-        Text(
-          entries.length > 3 ? '$top · …' : top,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: context.dim),
+        // Wrap whole name/percentage pairs rather than abbreviating a
+        // sector or breaking the last letter onto a separate line.
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final e in entries.take(3))
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  '${e.key} ${(e.value / total * 100).toStringAsFixed(0)}%',
+                  key: ValueKey('allocation-preview-${e.key}'),
+                  maxLines: 1,
+                  softWrap: false,
+                  style: labelStyle,
+                ),
+              ),
+            if (entries.length > 3) Text('…', style: labelStyle),
+          ],
         ),
       ],
     );

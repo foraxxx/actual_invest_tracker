@@ -82,6 +82,93 @@ BondComparisonData compare(
     );
 
 void main() {
+  test('frequency uses reported regular period, not count of future coupons',
+      () {
+    for (final entry
+        in {365: 1, 182: 2, 122: 3, 91: 4, 61: 6, 30: 12}.entries) {
+      final q = quote(period: entry.key, matDate: DateTime(2028, 1, 1));
+      expect(BondComparisonService.annualCouponFrequency(q, [], now: today),
+          entry.value);
+    }
+    // One remaining date is not "once a year".
+    expect(
+        BondComparisonService.annualCouponFrequency(
+            quote(period: 182), [coupon(maturity, 34, 'USD')],
+            now: today),
+        2);
+    expect(
+        BondComparisonService.annualCouponFrequency(quote(period: 100), [],
+            now: today),
+        isNull);
+    expect(
+        BondComparisonService.annualCouponFrequency(quote(period: 28), [],
+            now: today),
+        isNull);
+    expect(
+        BondComparisonService.annualCouponFrequency(quote(period: 0), [],
+            now: today),
+        isNull);
+    expect(
+        BondComparisonService.annualCouponFrequency(quote(period: null), [],
+            now: today),
+        isNull);
+  });
+
+  test(
+      'frequency from a complete calendar schedule, including unknown amounts, no guessed irregular periods',
+      () {
+    final q = quote(period: null, matDate: DateTime(2027, 5, 31));
+    final dates = [
+      coupon(DateTime(2027, 2, 28), 0, 'RUB', amountKnown: false),
+      coupon(DateTime(2027, 3, 31), 10, 'RUB'),
+      coupon(DateTime(2027, 3, 31), 10, 'RUB'), // duplicate same date
+      coupon(DateTime(2027, 4, 30), 10, 'RUB'),
+      coupon(DateTime(2027, 5, 31), 10, 'RUB'),
+      coupon(DateTime(2027, 5, 31), 1000, 'USD', kind: 'Погашение номинала'),
+    ];
+    expect(
+        BondComparisonService.annualCouponFrequency(q, dates, now: today), 12);
+    expect(
+        BondComparisonService.annualCouponFrequency(q, dates.take(2),
+            now: today),
+        isNull);
+    expect(
+        BondComparisonService.annualCouponFrequency(
+            q,
+            [
+              dates.first,
+              dates[1],
+              dates.last,
+              coupon(DateTime(2027, 5, 31), 1, 'RUB')
+            ],
+            now: today),
+        isNull);
+    expect(
+        BondComparisonService.annualCouponFrequency(q,
+            [...dates, coupon(DateTime(2027, 2, 1), 0, 'RUB', complete: false)],
+            now: today),
+        isNull);
+    final irregular = [
+      coupon(DateTime(2027, 2, 1), 12, 'RUB'),
+      coupon(DateTime(2027, 2, 10), 12, 'RUB'),
+      coupon(DateTime(2027, 4, 1), 12, 'RUB')
+    ];
+    expect(
+        BondComparisonService.annualCouponFrequency(
+            quote(period: 30), irregular,
+            now: today),
+        isNull);
+    expect(
+        BondComparisonService.annualCouponFrequency(
+            quote(period: null), irregular,
+            now: today),
+        isNull);
+    expect(
+        BondComparisonService.annualCouponFrequency(quote(period: 30), [],
+            now: DateTime.utc(2027, 5, 1)),
+        isNull);
+  });
+
   test('nominal and dirty price independent from coupon currency', () {
     final r = compare(completeSchedule());
     expect(r.nominal, 1000);

@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -164,9 +164,10 @@ Widget frame(Widget child, {double scale = 1}) => MaterialApp(
       home: child,
     );
 
-void viewport(WidgetTester tester, double width, {double height = 880}) {
-  tester.view.physicalSize = Size(width, height);
-  tester.view.devicePixelRatio = 1;
+void viewport(WidgetTester tester, double width,
+    {double height = 880, double dpr = 1}) {
+  tester.view.physicalSize = Size(width * dpr, height * dpr);
+  tester.view.devicePixelRatio = dpr;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
 }
@@ -185,6 +186,89 @@ void checkRows(WidgetTester tester) {
   expect(find.text('Чистая цена'), findsNothing);
   expect(find.text('НКД за 1 шт.'), findsNothing);
   expect(find.text('Частота выплат'), findsNothing);
+}
+
+// The previous test checked that off-screen widgets existed, not that they
+// were actually rendered inside the available width. Assert global painted
+// bounds, header/data alignment and intact single-line amounts instead.
+void checkWidth(WidgetTester tester, List<String> tickers,
+    {required bool sideBySide,
+    required double width,
+    double minValueFont = 0}) {
+  expect(key('comparison-horizontal-hint'), findsNothing);
+  expect(key('comparison-horizontal-scroll'), findsNothing);
+  final comparison = find.byType(BondComparisonScreen);
+  final horizontalScrollables = find.descendant(
+      of: comparison,
+      matching: find.byWidgetPredicate((w) =>
+          w is Scrollable &&
+          (w.axisDirection == AxisDirection.left ||
+              w.axisDirection == AxisDirection.right)));
+  expect(horizontalScrollables, findsNothing);
+  final header = [
+    for (final ticker in tickers)
+      tester.getRect(key('comparison-issue-$ticker')),
+  ];
+  for (var i = 0; i < tickers.length; i++) {
+    final h = header[i];
+    expect(h.left, greaterThanOrEqualTo(0));
+    expect(h.right, lessThanOrEqualTo(width + .05));
+    final remove = tester.getSize(key('comparison-remove-${tickers[i]}'));
+    expect(remove.width, greaterThanOrEqualTo(48));
+    expect(remove.height, greaterThanOrEqualTo(48));
+    if (i > 0) {
+      if (sideBySide) {
+        expect(h.top, closeTo(header[0].top, .1));
+        expect(h.bottom, closeTo(header[0].bottom, .1));
+        expect(h.width, closeTo(header[0].width, .1));
+        expect(h.left, greaterThan(header[i - 1].right));
+      } else {
+        expect(h.top, greaterThan(header[i - 1].bottom));
+      }
+    }
+  }
+  for (final metric in metrics) {
+    Rect? previous;
+    for (var i = 0; i < tickers.length; i++) {
+      final c = cell(metric, tickers[i]);
+      final rect = tester.getRect(c);
+      expect(rect.left, greaterThanOrEqualTo(0));
+      expect(rect.right, lessThanOrEqualTo(width + .05));
+      if (sideBySide) {
+        expect(rect.left, closeTo(header[i].left, .1));
+        expect(rect.right, closeTo(header[i].right, .1));
+        if (previous != null) expect(rect.left, greaterThan(previous.right));
+      } else if (previous != null) {
+        expect(rect.top, greaterThan(previous.bottom));
+      }
+      previous = rect;
+      final texts = find.descendant(of: c, matching: find.byType(Text));
+      for (var j = 0; j < texts.evaluate().length; j++) {
+        final text = texts.at(j);
+        final widget = tester.widget<Text>(text);
+        expect(widget.maxLines, 1, reason: widget.data);
+        expect(widget.softWrap, isFalse, reason: widget.data);
+        expect(widget.overflow, isNot(TextOverflow.ellipsis));
+        final paragraph = tester.renderObject<RenderParagraph>(text);
+        expect(paragraph.didExceedMaxLines, isFalse, reason: widget.data);
+        final painted = tester.getRect(text);
+        expect(painted.left, greaterThanOrEqualTo(rect.left - .1),
+            reason: '$metric: ${widget.data}');
+        expect(painted.right, lessThanOrEqualTo(rect.right + .1),
+            reason: '$metric: ${widget.data}');
+        expect(painted.top, greaterThanOrEqualTo(rect.top - .1));
+        expect(painted.bottom, lessThanOrEqualTo(rect.bottom + .1));
+        if (widget.key == null && minValueFont > 0) {
+          final ctx = tester.element(text);
+          final size =
+              MediaQuery.textScalerOf(ctx).scale(widget.style!.fontSize!) *
+                  painted.width /
+                  paragraph.size.width;
+          expect(size, greaterThanOrEqualTo(minValueFont), reason: widget.data);
+        }
+      }
+    }
+  }
 }
 
 void main() {
@@ -224,7 +308,7 @@ void main() {
     viewport(tester, 360);
     for (final count in [3, 2]) {
       for (final width in [320.0, 360.0, 390.0]) {
-        for (final scale in [1.0, 1.5, 2.0]) {
+        for (final scale in [1.0, 1.10, 1.15, 1.2, 1.3, 1.5, 2.0]) {
           tester.view.physicalSize = Size(width, 880);
           final chosen =
               [quotes[a]!, quotes[b]!, quotes[c]!].take(count).toList();
@@ -273,18 +357,87 @@ void main() {
                     of: cell('total', c), matching: find.text('306\u00a0USD')),
                 findsOneWidget);
           }
-          if (count == 3 && scale == 2)
-            expect(key('comparison-horizontal-hint'), findsOneWidget);
-          if (scale == 1 && width >= 360)
-            expect(key('comparison-horizontal-hint'), findsNothing);
-          // Same peer widths; the enlarged layout scrolls as one table.
-          expect(tester.getSize(cell('price', a)).width,
-              closeTo(tester.getSize(cell('price', b)).width, .1));
-          if (count == 3)
-            expect(tester.getSize(cell('price', a)).width,
-                closeTo(tester.getSize(cell('price', c)).width, .1));
+          checkWidth(tester, chosen.map((q) => q.ticker).toList(),
+              sideBySide: scale <= 1.3 || (count == 2 && scale == 1.5),
+              width: width,
+              minValueFont: 11.5);
+          for (final ticker in chosen.map((q) => q.ticker)) {
+            final frequency = key('comparison-frequency-$ticker');
+            expect(frequency, findsOneWidget);
+            expect(tester.widget<Text>(frequency).data,
+                ticker == a ? '4 раза в год' : '2 раза в год');
+            final amount = find
+                .descendant(
+                    of: cell('coupon', ticker), matching: find.byType(Text))
+                .last;
+            expect(tester.getRect(frequency).bottom,
+                lessThanOrEqualTo(tester.getRect(amount).top));
+          }
         }
       }
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+      'regression: 591 physical pixels, larger system text, long amounts and currencies fit together',
+      (tester) async {
+    final fake = FakeSources();
+    addTearDown(fake.dispose);
+    const width = 591 / 1.65;
+    viewport(tester, width, dpr: 1.65);
+    final chosen = [
+      quote(a, 'Газовая компания ЗО31-1-Д длинное название', 63439, 1314, 'USD',
+          DateTime(2031, 5, 18), 10.18, 6.8, 183),
+      quote(b, 'Облигации крупного эмитента БО-01', 102301, 334, 'RUB',
+          DateTime(2028, 9, 25), 16.8, 17.5, 30),
+      quote(c, 'Международный выпуск 002Р-03', 321099, 5700, 'CNY',
+          DateTime(2031, 5, 18), 7.7, 6.8, 183),
+    ];
+    fake.snapshot.value = {for (final q in chosen) q.ticker: q};
+    fake.fetch = (ticker, _) async => ticker == b
+        ? [
+            for (var y = 2027; y <= 2028; y++)
+              for (var m = 1; m <= 12; m++)
+                if (!DateTime(y, m, 25).isAfter(DateTime(2028, 9, 25)))
+                  coupon(DateTime(y, m, 25), 2085.75, 'RUB'),
+          ]
+        : [
+            for (var y = 2027; y <= 2031; y++)
+              for (final m in [5, 11])
+                if (!DateTime(y, m, 18).isAfter(DateTime(2031, 5, 18)))
+                  coupon(DateTime(y, m, 18), ticker == a ? 874.25 : 1234.56,
+                      ticker == a ? 'USD' : 'CNY'),
+          ];
+    for (final scale in [1.0, 1.15, 1.3]) {
+      await tester.pumpWidget(frame(
+          BondComparisonScreen(
+              key: ValueKey(scale), quotes: chosen, sources: fake.sources),
+          scale: scale));
+      await tester.pumpAndSettle();
+      checkWidth(tester, [a, b, c],
+          sideBySide: true, width: width, minValueFont: 11);
+      expect(
+          find.descendant(
+              of: cell('price', a), matching: find.text('64 753 ₽')),
+          findsOneWidget);
+      expect(
+          find.descendant(
+              of: cell('price', b), matching: find.text('102 635 ₽')),
+          findsOneWidget);
+      expect(
+          find.descendant(
+              of: cell('coupon', c),
+              matching: find.text('1\u00a0234,56\u00a0CNY')),
+          findsOneWidget);
+      expect(
+          find.descendant(
+              of: cell('total', c),
+              matching: find.text('11\u00a0111,04\u00a0CNY')),
+          findsOneWidget);
+      expect(tester.widget<Text>(key('comparison-frequency-$b')).data,
+          '12 раз в год');
+      expect(tester.takeException(), isNull);
     }
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -306,7 +459,22 @@ void main() {
         quotes: [quotes[a]!, quotes[b]!], sources: fake.sources)));
     await tester.pump();
     expect(fake.calls, isEmpty);
-    expect(key('comparison-offline'), findsOneWidget);
+    Future<void> showStatus(String name) async {
+      final target = key(name);
+      if (target.evaluate().isEmpty) {
+        final scroll = find
+            .descendant(
+                of: find.byType(BondComparisonScreen),
+                matching: find.byType(Scrollable))
+            .first;
+        await tester.scrollUntilVisible(target, 120, scrollable: scroll);
+      }
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      expect(target, findsOneWidget);
+    }
+
+    await showStatus('comparison-offline');
     expect(
         find.descendant(
             of: cell('total', a), matching: find.text('385\u00a0RUB')),
@@ -315,14 +483,14 @@ void main() {
         findsOneWidget);
     fake.online.value = 1;
     await tester.pump();
-    expect(key('comparison-loading'), findsOneWidget);
+    await showStatus('comparison-loading');
     expect(find.descendant(of: cell('coupon', b), matching: find.text('…')),
         findsOneWidget);
     pending[a]!.completeError(StateError('network'));
     pending[b]!.complete(schedules[b]!);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(key('comparison-schedule-unavailable'), findsOneWidget);
+    await showStatus('comparison-schedule-unavailable');
     expect(
         find.descendant(
             of: cell('total', a), matching: find.text('385\u00a0RUB')),
@@ -376,6 +544,10 @@ void main() {
         findsOneWidget);
     expect(find.descendant(of: cell('total', b), matching: find.text('н/д')),
         findsOneWidget);
+    expect(tester.widget<Text>(key('comparison-frequency-$b')).data,
+        'Частота н/д');
+    expect(tester.widget<Text>(key('comparison-frequency-$c')).data,
+        '4 раза в год');
     expect(
         find.descendant(
             of: cell('price', c), matching: find.text('≈ 80 500 ₽')),
@@ -424,9 +596,10 @@ void main() {
             of: key('market-security-list'), matching: find.byType(Scrollable))
         .first;
     Future<void> bring(Finder target, {double delta = 220}) async {
-      if (target.evaluate().isEmpty)
+      if (target.evaluate().isEmpty) {
         await tester.scrollUntilVisible(target, delta,
             scrollable: list, maxScrolls: 20);
+      }
       await tester.ensureVisible(target);
       await tester.pump(const Duration(milliseconds: 200));
     }
@@ -494,9 +667,15 @@ void main() {
     expect(tester.widget<Checkbox>(key('market-comparison-check-$d')).onChanged,
         isNull);
     expect(key('market-comparison-check-$stock'), findsNothing);
+    tester.view.physicalSize = const Size(360, 880);
+    await tester.pumpWidget(
+        frame(MarketScreen(comparisonSources: fake.sources), scale: 1.15));
+    await tester.pump();
     await tester.tap(key('market-comparison-open'));
     await tester.pumpAndSettle();
     expect(find.byType(BondComparisonScreen), findsOneWidget);
+    checkWidth(tester, [a, b, c],
+        sideBySide: true, width: 360, minValueFont: 11.5);
     checkRows(tester);
     expect(key('comparison-issue-$a'), findsOneWidget);
     expect(key('comparison-issue-$b'), findsOneWidget);
@@ -511,6 +690,7 @@ void main() {
     await tester.tap(key('market-comparison-clear'));
     await tester.pump();
     expect(find.text('Выбрано 0 из 3'), findsOneWidget);
+    await bring(key('market-comparison-cancel'), delta: -220);
     await tester.tap(key('market-comparison-cancel'));
     await tester.pump();
     expect(key('market-comparison-open'), findsNothing);
