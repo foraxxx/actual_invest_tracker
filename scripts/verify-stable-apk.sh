@@ -14,19 +14,66 @@ if (( version <= 133 || version > 2100000000 )) || [[ ! -f "$apk" || ! -d "$sdk"
   echo "Invalid stable APK, SDK or versionCode." >&2
   exit 1
 fi
-# Use installed official Android SDK tools.
-signer="$(find "$sdk/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+# Pin the verified Android SDK Build Tools version. Newer apksigner versions
+# change signer labels (e.g. "V2 Signer:" instead of "Signer #1").
+build_tools=35.0.0
+signer="$sdk/build-tools/$build_tools/apksigner"
+if [[ ! -x "$signer" ]]; then
+  echo "Required Android SDK Build Tools $build_tools apksigner is missing." >&2
+  exit 1
+fi
 analyzer="$sdk/cmdline-tools/latest/bin/apkanalyzer"
 if [[ ! -x "$analyzer" ]]; then
   analyzer="$(find "$sdk/cmdline-tools" -type f -name apkanalyzer | sort -V | tail -n 1)"
 fi
-test -x "$signer" && test -x "$analyzer"
-report="$("$signer" verify --print-certs "$apk")"
-mapfile -t hashes < <(printf '%s\n' "$report" | awk -F': ' '/^Signer #[0-9]+ certificate SHA-256 digest: / {print tolower($2)}')
-if [[ "${#hashes[@]}" -ne 1 || "${hashes[0]:-}" != "$expected" ]]; then
-  echo "Release APK signer does not match the pinned certificate." >&2
+test -x "$analyzer"
+if ! report="$("$signer" verify --verbose --print-certs "$apk")"; then
+  echo "Release APK cryptographic verification failed (Build Tools $build_tools)." >&2
   exit 1
 fi
+
+# Require exactly one verified app signer and one well-formed certificate
+# digest. Source-stamp certificates and public-key digests are NOT signers.
+# On failure print only public SHA-256 hashes, counts and tool version.
+printf '%s\n' "$report" | python3 -c '
+import re
+import sys
+
+expected, build_tools = sys.argv[1:]
+lines = [line.strip() for line in sys.stdin]
+counts = [line.split(":", 1)[1].strip()
+          for line in lines if line.startswith("Number of signers:")]
+hashes = []
+unrecognized = 0
+for line in lines:
+    if "certificate SHA-256 digest:" not in line:
+        continue
+    if line.startswith(("Source Stamp Signer certificate ", "Source Stamp Signer: certificate ")):
+        continue
+    match = re.fullmatch(
+        r"(?:Signer #[1-9][0-9]*|V[123](?:\.[12])? Signer(?: #[1-9][0-9]*)?:) "
+        r"certificate SHA-256 digest:\s*"
+        r"([0-9a-fA-F]{64}|(?:[0-9a-fA-F]{2}:){31}[0-9a-fA-F]{2})",
+        line,
+    )
+    if match is None:
+        unrecognized += 1
+    else:
+        hashes.append(match.group(1).replace(":", "").lower())
+
+if counts != ["1"] or len(hashes) != 1 or unrecognized or hashes[0] != expected:
+    safe_counts = [value if re.fullmatch(r"[0-9]+", value) else "invalid" for value in counts]
+    print(f"Release APK signer does not match the pinned certificate (Build Tools {build_tools}).",
+          file=sys.stderr)
+    safe_counts = safe_counts or ["missing"]
+    observed = ", ".join(hashes) or "none"
+    print(f"Reported signer count: {safe_counts}; "
+          f"recognized certificate hashes: {len(hashes)}; unrecognized digest lines: {unrecognized}.",
+          file=sys.stderr)
+    print(f"Expected certificate SHA-256: {expected}; "
+          f"observed: {observed}.", file=sys.stderr)
+    sys.exit(1)
+' "$expected" "$build_tools"
 
 python3 - "$apk" "$version" "$analyzer" <<'PY'
 import subprocess
