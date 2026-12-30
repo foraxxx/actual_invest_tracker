@@ -38,6 +38,11 @@ class PayoutForecastService {
   static bool get hasData => _payouts.isNotEmpty;
   static final _bondInFlight = <String, Future<List<MoexPayout>>>{};
   static final _bondAttemptAt = <String, DateTime>{};
+  // Keep the last raw exchange reply separately from the legacy forecast
+  // fallback. Comparison must not present an older complete schedule as new
+  // when the latest response is empty or contains unknown coupon amounts.
+  static final _lastBondReplies = <String, List<MoexPayout>>{};
+  static final _lastBondErrors = <String, Object>{};
   static int _generation = 0;
   static bool _watching = false;
   static bool _forceAgain = false;
@@ -87,6 +92,8 @@ class PayoutForecastService {
       final result = rows.where((p) => p.kind == 'Купон' || p.kind == 'Погашение номинала').toList()
         ..sort((a,b) => b.date.compareTo(a.date));
       if (_generation != generation) return result;
+      _lastBondReplies[id] = List.unmodifiable(result);
+      _lastBondErrors.remove(id);
       if (result.isEmpty) {
         _loadedAt.remove(id);
         return old;
@@ -116,12 +123,39 @@ class PayoutForecastService {
     _bondInFlight[id] = request;
     try {
       return await request;
-    } catch (_) {
-      if (_generation == generation) _loadedAt.remove(id);
+    } catch (error) {
+      if (_generation == generation) {
+        _loadedAt.remove(id);
+        _lastBondErrors[id] = error;
+      }
       rethrow;
     } finally {
       if (identical(_bondInFlight[id], request)) _bondInFlight.remove(id);
     }
+  }
+
+  /// Последний необработанный ответ ISS, без сетевого запроса и подмены
+  /// ответа устаревшим прогнозом. Пустой ответ остаётся пустым.
+  static List<MoexPayout> cachedBondComparisonSchedule(String ticker) =>
+      _lastBondReplies[AssetTypeResolver.key(ticker)] ?? const [];
+
+  /// Та же загрузка и объединение параллельных запросов, но для сравнения
+  /// важен последний необработанный ответ ISS, включая пустой/неполный.
+  static Future<List<MoexPayout>> bondComparisonSchedule(
+    String ticker, {
+    bool force = false,
+    Future<List<MoexPayout>> Function(String)? fetch,
+  }) async {
+    final id = AssetTypeResolver.key(ticker);
+    final generation = _generation;
+    final rows = await bondSchedule(id, force: force, fetch: fetch);
+    if (generation != _generation) return rows;
+    // The usual forecast throttles repeated failed requests and returns
+    // old rows. Comparison must mark that fallback as stale/error instead
+    // of silently presenting it as a new successful exchange response.
+    final error = _lastBondErrors[id];
+    if (error != null) throw error;
+    return _lastBondReplies[id] ?? rows;
   }
 
   /// Загружает графики выплат для бумаг портфеля и для облигаций из активных
@@ -231,6 +265,8 @@ class PayoutForecastService {
 
   static void clear() {
     _generation++;
+    _lastBondReplies.clear();
+    _lastBondErrors.clear();
     _bondInFlight.clear();
     _bondAttemptAt.clear();
     _payouts.clear();

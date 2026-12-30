@@ -3,11 +3,11 @@
          умолчанию выключена в настройках. -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <application
-        android:label="Invest Tracker"
+        android:label="${investTrackerLabel}"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity
-            android:name=".MainActivity"
+            android:name="com.investtracker.app.MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
             android:theme="@style/LaunchTheme"
@@ -24,9 +24,9 @@
         </activity>
         <!-- Виджет на экране телефона. -->
         <receiver
-            android:name=".widget.PortfolioWidgetProvider"
+            android:name="com.investtracker.app.widget.PortfolioWidgetProvider"
             android:exported="false"
-            android:label="Invest Tracker">
+            android:label="${investTrackerLabel}">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>

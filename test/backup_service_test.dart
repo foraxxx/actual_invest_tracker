@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
+import 'package:invest_tracker/services/backup_crypto_service.dart';
 import 'package:invest_tracker/services/backup_service.dart';
 import 'package:invest_tracker/services/budget_service.dart';
 import 'package:invest_tracker/services/currency_service.dart';
@@ -163,6 +164,63 @@ void main() {
       final meta = portfolioNamed('Тестовый ИИС');
       final records = await StorageService.readAllFor(meta.id);
       expect(records.purchases.map((p) => p.id), ['buy-2']);
+    });
+
+    test('portable encrypted v5 backup restores a previously absent portfolio',
+        () async {
+      final external = await Directory.systemTemp
+          .createTemp('invest_stable_migration_fixture_');
+      try {
+        const name = 'Миграция из старого приложения';
+        await BudgetService.saveCategory(const BudgetCategory(
+            id: 'migration-trip', name: 'Отпуск', emoji: '•'));
+        final originalBudget = BudgetService.exportAll();
+        await BudgetService.replaceAll(const {});
+        final payload = jsonEncode({
+          'version': 5,
+          'exportedAt': DateTime(2026, 12, 29).toIso8601String(),
+          'portfolios': [{
+            'name': name,
+            'status': 'active',
+            'purchases': [
+              {...bondSale(fee: 10), 'id': 'migration-buy', 'isSell': false},
+            ],
+            'customSectors': ['Мой сектор'],
+            'sectorAssignments': {'SU26228RMFS5': 'Мой сектор'},
+            'iis': {'t': 'newType', 'o': '2025-01-10T00:00:00.000', 'r': 13},
+            'goal': {'a': 1000000, 'y': 2030, 'm': 11, 's': 20000},
+          }],
+          'budget': originalBudget,
+        });
+        expect(PortfolioService.list.any((p) => p.name == name), isFalse);
+        const password = 'Synthetic migration QA only';
+        final file = File('${external.path}/old-invest-tracker-backup.json');
+        final encrypted = BackupCryptoService.encrypt(payload, password);
+        await file.writeAsString(encrypted);
+        int asked = 0;
+        final result = await BackupService.importFromFilePath(
+          file.path,
+          askPassword: () async {
+            asked++;
+            return password;
+          },
+        );
+        expect(asked, 1);
+        expect(result.portfolios, 1);
+        final meta = portfolioNamed(name);
+        final records = await StorageService.readAllFor(meta.id);
+        expect(records.purchases.single.id, 'migration-buy');
+        expect(records.purchases.single.quantity, 33);
+        final sectors = await SectorService.readFor(meta.id);
+        expect(sectors.custom, ['Мой сектор']);
+        expect(sectors.assignments['SU26228RMFS5'], 'Мой сектор');
+        expect(GoalService.goalFor(meta.id)?.monthlySaving, 20000);
+        expect(IisService.settingsFor(meta.id)?.type, IisType.newType);
+        expect(BudgetService.category('migration-trip')?.name, 'Отпуск');
+        expect(await file.readAsString(), encrypted);
+      } finally {
+        await external.delete(recursive: true);
+      }
     });
 
     test('бюджет восстанавливается из бэкапа', () async {

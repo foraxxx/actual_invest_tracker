@@ -24,6 +24,7 @@ import '../widgets/ticker_avatar.dart';
 import '../widgets/updated_ago.dart';
 import 'home_screen.dart';
 import 'ticker_detail_screen.dart';
+import 'bond_comparison_screen.dart';
 
 /// Расчётные курсы в компактной строке. Источник/дата доступны в
 /// настройках и по долгому нажатию; котировки МБ остаются для графика.
@@ -84,7 +85,9 @@ class MarketRatesCard extends StatelessWidget {
 /// из того же цикла обновления, что и цены портфеля, поэтому экран не ходит в
 /// сеть отдельно — он просто показывает последний снимок рынка.
 class MarketScreen extends StatefulWidget {
-  const MarketScreen({super.key});
+  final BondComparisonSources? comparisonSources;
+
+  const MarketScreen({super.key, this.comparisonSources});
 
   @override
   State<MarketScreen> createState() => _MarketScreenState();
@@ -94,6 +97,72 @@ class _MarketScreenState extends State<MarketScreen> {
   final _searchCtrl = TextEditingController();
   String _query = '';
   MarketFilter _filter = const MarketFilter();
+
+  // Temporary selection is separate from favorites, purchases and the
+  // search/filter state. Map insertion order defines the comparison columns.
+  bool _comparisonMode = false;
+  bool _comparisonOpen = false;
+  final Map<String, MoexQuote> _comparisonSelection = {};
+  static String _comparisonKey(String ticker) => ticker.trim().toUpperCase();
+
+  void _beginComparison() => setState(() {
+    _comparisonMode = true;
+    _comparisonSelection.clear();
+  });
+
+  void _cancelComparison() => setState(() {
+    _comparisonMode = false;
+    _comparisonSelection.clear();
+  });
+
+  void _toggleComparison(MoexQuote q) {
+    if (!_comparisonMode || !q.isBond) return;
+    final id = _comparisonKey(q.ticker);
+    if (_comparisonSelection.containsKey(id)) {
+      setState(() => _comparisonSelection.remove(id));
+    } else if (_comparisonSelection.length < 3) {
+      setState(() => _comparisonSelection[id] = q);
+    }
+  }
+
+  Future<void> _openComparison(List<MoexQuote> currentQuotes) async {
+    if (_comparisonOpen || _comparisonSelection.length < 2 || _comparisonSelection.length > 3) return;
+    FocusScope.of(context).unfocus();
+    final latest = {for (final q in currentQuotes) if (q.isBond) _comparisonKey(q.ticker): q};
+    final selected = [for (final e in _comparisonSelection.entries) latest[e.key] ?? e.value];
+    // Returning (or pressing «Изменить выбор») leaves the user's selections,
+    // scroll, search and filter in place. Removing an issue also updates them.
+    _comparisonOpen = true;
+    try {
+      await Navigator.push(context, AppPageRoute(builder: (_) => BondComparisonScreen(
+        quotes: selected,
+        sources: widget.comparisonSources,
+        onSelectionChanged: (ids) {
+          if (mounted) setState(() => _comparisonSelection.removeWhere((key, _) => !ids.contains(key)));
+        },
+      )));
+    } finally {
+      _comparisonOpen = false;
+    }
+  }
+
+  Widget _comparisonAction(List<MoexQuote> quotes) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+    child: SizedBox(
+      width: double.infinity,
+      child: FilledButton.icon(
+        key: const ValueKey('market-comparison-open'),
+        style: FilledButton.styleFrom(
+          minimumSize: const Size.fromHeight(48),
+          backgroundColor: context.accent,
+          foregroundColor: context.colors.onPrimary,
+        ),
+        icon: const Icon(Icons.bar_chart_rounded, size: 19),
+        label: Text('Сравнить · ${_comparisonSelection.length}', textAlign: TextAlign.center),
+        onPressed: _comparisonSelection.length >= 2 ? () => _openComparison(quotes) : null,
+      ),
+    ),
+  );
 
   /// Что показываем на графике: индекс МосБиржи или курс валюты.
   String _chartKey = 'IMOEX';
@@ -429,6 +498,7 @@ class _MarketScreenState extends State<MarketScreen> {
     final q = _query.trim().toUpperCase();
 
     final list = quotes.where((e) {
+      if (_comparisonMode && !e.isBond) return false;
       if (!_matchesFilter(e, owned)) return false;
       if (q.isEmpty) return true;
       return e.ticker.toUpperCase().contains(q) || e.shortName.toUpperCase().contains(q);
@@ -487,6 +557,7 @@ class _MarketScreenState extends State<MarketScreen> {
           child: RefreshIndicator(
             onRefresh: _pullToRefresh,
             child: ListView.builder(
+            key: const ValueKey('market-security-list'),
             padding: const EdgeInsets.only(bottom: kListBottomPadding),
             physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
             // Четыре шапки сверху, дальше строки бумаг (или заглушка).
@@ -498,7 +569,10 @@ class _MarketScreenState extends State<MarketScreen> {
                 case 1:
                   return TourSpot(id: 'chart', child: _chartCard());
                 case 2:
-                  return _favoritesBlock();
+                  // Shortcuts open security cards in normal mode. While
+                  // selecting, leave the saved favorites intact and hide
+                  // shortcuts so no row can accidentally open a trade card.
+                  return _comparisonMode ? const SizedBox.shrink() : _favoritesBlock();
                 case 3:
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -511,7 +585,7 @@ class _MarketScreenState extends State<MarketScreen> {
               if (list.isEmpty) {
                 return EmptyState(
                   icon: quotes.isEmpty ? Icons.cloud_sync_outlined : Icons.search_off_rounded,
-                  title: quotes.isEmpty ? 'Жду первую загрузку' : 'Ничего не нашлось',
+                  title: quotes.isEmpty ? 'Жду первую загрузку' : _comparisonMode ? 'Облигации не найдены' : 'Ничего не нашлось',
                   subtitle: quotes.isEmpty
                       ? 'Котировки подтянутся через несколько секунд после запуска.'
                       : 'Попробуйте другой запрос или снимите фильтр.',
@@ -526,6 +600,7 @@ class _MarketScreenState extends State<MarketScreen> {
           ),
           ),
         ),
+        if (_comparisonMode) _comparisonAction(quotes),
       ],
     );
   }
@@ -793,7 +868,7 @@ class _MarketScreenState extends State<MarketScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SectionTitle(title: 'Бумаги', subtitle: '$count в списке'),
+          _comparisonHeading(count),
           Row(
             children: [
               Expanded(
@@ -810,6 +885,7 @@ class _MarketScreenState extends State<MarketScreen> {
               // Один вход в фильтры вместо двух рядов пилюль: на экране стало
               // тише, а условий можно задать больше.
               Pressable(
+                key: const ValueKey('market-filter-button'),
                 onTap: _openFilterSheet,
                 child: Container(
                   width: 52,
@@ -901,10 +977,56 @@ class _MarketScreenState extends State<MarketScreen> {
               ],
             ),
           ],
+          if (_comparisonMode) ...[
+            const SizedBox(height: 10),
+            _comparisonBanner(),
+          ],
         ],
       ),
     );
   }
+
+  Widget _comparisonHeading(int count) {
+    final action = _comparisonMode
+        ? TextButton(key: const ValueKey('market-comparison-cancel'), onPressed: _cancelComparison, child: const Text('Отмена'))
+        : OutlinedButton.icon(
+            key: const ValueKey('market-comparison-start'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: context.accent,
+              backgroundColor: context.accent.withOpacity(.10),
+              side: BorderSide(color: context.accent.withOpacity(.5)),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              minimumSize: const Size(0, 48),
+            ),
+            onPressed: _beginComparison,
+            icon: const Icon(Icons.bar_chart_rounded, size: 19),
+            label: const Text('Сравнить'),
+          );
+    return LayoutBuilder(builder: (context, box) {
+      if (box.maxWidth < 260 || MediaQuery.textScalerOf(context).scale(14) > 20) {
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          SectionTitle(title: 'Бумаги', subtitle: '$count в списке', padding: const EdgeInsets.only(bottom: 6)),
+          Align(alignment: Alignment.centerRight, child: action),
+          const SizedBox(height: 8),
+        ]);
+      }
+      return SectionTitle(title: 'Бумаги', subtitle: '$count в списке', trailing: action);
+    });
+  }
+
+  Widget _comparisonBanner() => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+    decoration: BoxDecoration(color: context.accent.withOpacity(.10), borderRadius: AppRadius.all(AppRadius.sm)),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Wrap(spacing: 8, alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        Text('Выбрано ${_comparisonSelection.length} из 3',
+            key: const ValueKey('market-comparison-count'), style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: context.accent)),
+        if (_comparisonSelection.isNotEmpty)
+          TextButton(key: const ValueKey('market-comparison-clear'), onPressed: () => setState(_comparisonSelection.clear), child: const Text('Сбросить')),
+      ]),
+      Text('Для сравнения нужно 2–3 облигации. Поиск и фильтры работают.', style: TextStyle(fontSize: 12, color: context.dim)),
+    ]),
+  );
 
   /// Включённое условие видно прямо в списке — и снимается одним нажатием.
   Widget _activeChip(String label, VoidCallback onRemove) {
@@ -1261,7 +1383,98 @@ class _MarketScreenState extends State<MarketScreen> {
     );
   }
 
+
+  /// During comparison this is a selection row, not a security-card shortcut.
+  /// On narrow/large-text screens the price moves below the title and check
+  /// target rather than squeezing three unrelated things into one row.
+  Widget _comparisonRow(MoexQuote q, bool isOwned) {
+    final id = _comparisonKey(q.ticker);
+    final selected = _comparisonSelection.containsKey(id);
+    final enabled = q.isBond && (selected || _comparisonSelection.length < 3);
+    final reference = SecuritiesDatabase.byTicker(q.ticker)?.name.trim() ?? '';
+    final title = reference.isNotEmpty ? reference : (q.shortName.isNotEmpty ? q.shortName : q.ticker);
+    final price = Fmt.price(q.price, currency: '₽', isBond: true);
+    final change = q.prevClose != null && q.prevClose! > 0 ? (q.price / q.prevClose! - 1) * 100 : null;
+    final checkbox = Checkbox(
+      key: ValueKey('market-comparison-check-$id'),
+      value: selected,
+      semanticLabel: 'Выбрать $id для сравнения',
+      onChanged: enabled ? (_) => _toggleComparison(q) : null,
+      activeColor: context.accent,
+    );
+    Widget name() => Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      Text(title, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15), maxLines: 2, overflow: TextOverflow.ellipsis),
+      const SizedBox(height: 3),
+      Text(q.ticker, style: TextStyle(fontSize: 12, color: context.dim)),
+      if (isOwned) Text('В портфеле', style: const TextStyle(fontSize: 11, color: AppColors.positive)),
+    ]);
+    Widget yieldInfo() => Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      if (q.yieldPct != null && q.yieldPct!.isFinite)
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+          decoration: BoxDecoration(color: AppColors.positive.withOpacity(.08),
+              borderRadius: BorderRadius.circular(8), border: Border.all(color: AppColors.positive.withOpacity(.65))),
+          child: Text('Доходность ${q.yieldPct!.toStringAsFixed(1)}%',
+              style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: AppColors.positive)),
+        ),
+      if (q.turnover > 0) Padding(
+        padding: const EdgeInsets.only(top: 3),
+        child: Text('оборот ${Fmt.compact(q.turnover)}', style: TextStyle(fontSize: 10.5, color: context.dim)),
+      ),
+    ]);
+    Widget value() => Column(crossAxisAlignment: CrossAxisAlignment.end, mainAxisSize: MainAxisSize.min, children: [
+      Text(price, textAlign: TextAlign.end, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
+      if (q.bondPrice != null) Text(q.bondPrice!.accruedRub == null ? 'без НКД' : q.bondPrice!.estimated ? 'с расч. НКД' : 'с НКД',
+          textAlign: TextAlign.end, style: TextStyle(fontSize: 10.5, color: context.dim)),
+      if (change != null && change.isFinite) Padding(
+        padding: const EdgeInsets.only(top: 3),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+          decoration: BoxDecoration(color: AppColors.pnl(change).withOpacity(.13), borderRadius: BorderRadius.circular(7)),
+          child: Text('${change >= 0 ? '+' : '−'}${change.abs().toStringAsFixed(1).replaceAll('.', ',')}%',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.pnl(change))),
+        ),
+      ),
+    ]);
+    return InkWell(
+      key: ValueKey('market-security-$id'),
+      onTap: enabled ? () => _toggleComparison(q) : null,
+      borderRadius: AppRadius.all(AppRadius.sm),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 9),
+        decoration: BoxDecoration(
+          color: selected ? context.accent.withOpacity(.09) : null,
+          borderRadius: AppRadius.all(AppRadius.sm),
+          border: selected ? Border.all(color: context.accent.withOpacity(.5)) : Border(bottom: BorderSide(color: context.hairline)),
+        ),
+        child: LayoutBuilder(builder: (context, box) {
+          final compact = box.maxWidth < 300 || MediaQuery.textScalerOf(context).scale(15) > 19 || price.length > 12;
+          if (compact) {
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [TickerAvatar(ticker: q.ticker, size: 38, glow: false), const SizedBox(width: 8), Expanded(child: name()), checkbox]),
+              const SizedBox(height: 6),
+              // On large-text displays give each monetary value a complete
+              // line; no clipping or forced microscopic scaling.
+              if (MediaQuery.textScalerOf(context).scale(15) > 22)
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [yieldInfo(), const SizedBox(height: 6), Align(alignment: Alignment.centerRight, child: value())])
+              else Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: yieldInfo()), const SizedBox(width: 8), Flexible(child: value())]),
+            ]);
+          }
+          return Row(children: [
+            TickerAvatar(ticker: q.ticker, size: 38, glow: false), const SizedBox(width: 8),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [name(), const SizedBox(height: 5), yieldInfo()])),
+            const SizedBox(width: 6),
+            ConstrainedBox(constraints: BoxConstraints(maxWidth: box.maxWidth * .31), child: value()),
+            checkbox,
+          ]);
+        }),
+      ),
+    );
+  }
+
   Widget _row(MoexQuote q, bool isOwned) {
+    if (_comparisonMode) return _comparisonRow(q, isOwned);
     final referenceName = SecuritiesDatabase.byTicker(q.ticker)?.name.trim() ?? '';
     final displayName = referenceName.isNotEmpty ? referenceName : q.shortName;
     // Строка списка без отдельной карточки: бумаги разделены тонкой линией.

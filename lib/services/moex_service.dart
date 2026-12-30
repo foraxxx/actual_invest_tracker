@@ -193,6 +193,16 @@ class MoexPayout {
   /// ожидаемые, но в расчёты по годам не идут — года у них фактически нет.
   final bool dateKnown;
 
+  /// Для сравнения облигаций отличаем неизвестное значение от настоящего
+  /// нулевого купона и неизвестную валюту от рублей. Старые потребители
+  /// по-прежнему получают прежние amount/currency.
+  final bool amountKnown;
+  final bool currencyKnown;
+
+  /// Ограничение пагинации либо пропущенная строка купона без даты:
+  /// такой ответ нельзя считать полным графиком.
+  final bool scheduleSourceComplete;
+
   const MoexPayout({
     required this.date,
     required this.amount,
@@ -200,7 +210,22 @@ class MoexPayout {
     required this.kind,
     this.extra,
     this.dateKnown = true,
+    this.amountKnown = true,
+    this.currencyKnown = true,
+    this.scheduleSourceComplete = true,
   });
+
+  MoexPayout withScheduleSourceComplete(bool complete) => MoexPayout(
+    date: date,
+    amount: amount,
+    currency: currency,
+    kind: kind,
+    extra: extra,
+    dateKnown: dateKnown,
+    amountKnown: amountKnown,
+    currencyKnown: currencyKnown,
+    scheduleSourceComplete: complete,
+  );
 
   bool get isFuture => date.isAfter(DateTime.now());
 }
@@ -857,6 +882,52 @@ class MoexService {
   }
 
 
+  /// Общий разбор ответа ISS (отдельно от сети для проверок формата).
+  /// Сохраняет прежние значения amount/currency для существующих прогнозов,
+  /// но отмечает, какие именно поля биржа действительно сообщила.
+  static ({List<MoexPayout> rows, bool couponDatesKnown}) parseBondPayoutRows(
+    Iterable<Map<String, dynamic>> coupons,
+    Iterable<Map<String, dynamic>> amortizations,
+  ) {
+    final result = <MoexPayout>[];
+    var datesKnown = true;
+    void append(Map<String, dynamic> row, {required bool coupon}) {
+      final r = <String, dynamic>{
+        for (final e in row.entries) e.key.toLowerCase(): e.value,
+      };
+      final date = DateTime.tryParse('${r[coupon ? 'coupondate' : 'amortdate']}');
+      if (date == null) {
+        if (coupon) datesKnown = false;
+        return;
+      }
+      final amount = _toDouble(r['value']);
+      final currency = r['faceunit'];
+      final prc = coupon ? _toDouble(r['valueprc']) : null;
+      result.add(MoexPayout(
+        date: date,
+        amount: amount ?? 0,
+        currency: '${currency ?? 'RUB'}',
+        kind: coupon ? 'Купон' : 'Погашение номинала',
+        extra: prc != null ? '${prc.toStringAsFixed(2)}% годовых' : null,
+        amountKnown: amount != null && amount.isFinite && amount >= 0,
+        currencyKnown: currency is String && currency.trim().isNotEmpty,
+      ));
+    }
+
+    for (final row in coupons) {
+      append(row, coupon: true);
+    }
+    for (final row in amortizations) {
+      append(row, coupon: false);
+    }
+    return (
+      rows: datesKnown
+          ? result
+          : result.map((p) => p.withScheduleSourceComplete(false)).toList(),
+      couponDatesKnown: datesKnown,
+    );
+  }
+
   /// Выплата по бумаге: дивиденд у акции или купон у облигации.
   static Future<List<MoexPayout>> fetchPayouts(String ticker, {bool isBond = false}) async {
     final upper = ticker.toUpperCase();
@@ -864,6 +935,8 @@ class MoexService {
       // График купонов отдаётся страницами по 20 строк, а у длинных выпусков
       // их несколько десятков — забираем всё, иначе история обрывается.
       final result = <MoexPayout>[];
+      var exhausted = false;
+      var datesKnown = true;
       for (int start = 0; start < 400; start += 20) {
         final uri = Uri.https(_host, '/iss/securities/$upper/bondization.json', {
           'iss.meta': 'off',
@@ -875,34 +948,23 @@ class MoexService {
         final json = await _getJson(uri);
         final coupons = _table(json, 'coupons');
         final amortizations = _table(json, 'amortizations');
-        if (coupons.isEmpty && amortizations.isEmpty) break;
+        if (coupons.isEmpty && amortizations.isEmpty) {
+          exhausted = true;
+          break;
+        }
 
-        for (final r in coupons) {
-          final date = DateTime.tryParse('${r['coupondate']}');
-          if (date == null) continue;
-          final prc = _toDouble(r['valueprc']);
-          result.add(MoexPayout(
-            date: date,
-            amount: _toDouble(r['value']) ?? 0,
-            currency: '${r['faceunit'] ?? 'RUB'}',
-            kind: 'Купон',
-            extra: prc != null ? '${prc.toStringAsFixed(2)}% годовых' : null,
-          ));
+        final page = parseBondPayoutRows(coupons, amortizations);
+        result.addAll(page.rows);
+        datesKnown = datesKnown && page.couponDatesKnown;
+        if (coupons.length < 20 && amortizations.length < 20) {
+          exhausted = true;
+          break;
         }
-        for (final r in amortizations) {
-          final date = DateTime.tryParse('${r['amortdate']}');
-          if (date == null) continue;
-          result.add(MoexPayout(
-            date: date,
-            amount: _toDouble(r['value']) ?? 0,
-            currency: '${r['faceunit'] ?? 'RUB'}',
-            kind: 'Погашение номинала',
-          ));
-        }
-        if (coupons.length < 20 && amortizations.length < 20) break;
       }
       result.sort((a, b) => b.date.compareTo(a.date));
-      return result;
+      return exhausted && datesKnown
+          ? result
+          : result.map((p) => p.withScheduleSourceComplete(false)).toList();
     }
 
     // Запрос делается дважды. Сначала — с явным списком колонок, он экономит

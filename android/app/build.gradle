@@ -15,6 +15,51 @@ if (localPropertiesFile.exists()) {
 def flutterVersionCode = localProperties.getProperty('flutter.versionCode') ?: '1'
 def flutterVersionName = localProperties.getProperty('flutter.versionName') ?: '1.0'
 
+// Release APKs must always use the owner's persistent key. These values come
+// from the protected CI environment (or a deliberate local release build).
+// Never put credentials in the repository or fall back to the debug key.
+def releaseStore = System.getenv('INVEST_TRACKER_KEYSTORE_PATH')
+def releasePassword = System.getenv('INVEST_TRACKER_KEYSTORE_PASSWORD')
+def releaseCert = (System.getenv('INVEST_TRACKER_CERT_SHA256') ?: '')
+        .replace(':', '').toLowerCase(java.util.Locale.ROOT)
+
+def checkReleaseSigning = {
+    if (!releaseStore || !releasePassword || !(releaseCert ==~ /[0-9a-f]{64}/)) {
+        throw new GradleException('Stable release requires the owner keystore, password and pinned SHA-256 certificate.')
+    }
+    def store = file(releaseStore)
+    if (!store.isFile()) {
+        throw new GradleException('Stable release keystore file is missing.')
+    }
+    def code = flutterVersionCode.toInteger()
+    if (code <= 133 || code > 2100000000) {
+        throw new GradleException('Stable release requires a versionCode greater than 133 (use the CI run number).')
+    }
+    char[] password = releasePassword.toCharArray()
+    try {
+        def keystore = java.security.KeyStore.getInstance('PKCS12')
+        store.withInputStream { stream -> keystore.load(stream, password) }
+        def alias = 'invest-tracker-release'
+        if (!keystore.isKeyEntry(alias) ||
+                !(keystore.getKey(alias, password) instanceof java.security.PrivateKey)) {
+            throw new GradleException('Stable release key alias is missing or not a private key.')
+        }
+        def certificate = keystore.getCertificate(alias)
+        def actual = java.security.MessageDigest.getInstance('SHA-256')
+                .digest(certificate.encoded).encodeHex().toString()
+        if (actual != releaseCert) {
+            throw new GradleException('Stable release certificate does not match the pinned SHA-256 fingerprint.')
+        }
+    } catch (GradleException ex) {
+        throw ex
+    } catch (Exception ignored) {
+        // Deliberately omit the exception contents/paths from build logs.
+        throw new GradleException('Cannot open the stable release key. Check the owner configuration.')
+    } finally {
+        java.util.Arrays.fill(password, (char) 0)
+    }
+}
+
 android {
     namespace "com.investtracker.app"
     compileSdk = 35
@@ -34,19 +79,51 @@ android {
     }
 
     defaultConfig {
-        applicationId "com.investtracker.app"
+        applicationId "com.investtracker.app.stable"
+        manifestPlaceholders["investTrackerLabel"] = "Invest Tracker Stable"
         minSdk = 21
         targetSdk = flutter.targetSdkVersion
         versionCode flutterVersionCode.toInteger()
         versionName flutterVersionName
     }
 
-    buildTypes {
+    signingConfigs {
         release {
-            // Подписывается debug-ключом, чтобы CI-сборка работала "из коробки".
-            // Для публикации в Google Play замени на свой релизный ключ.
-            signingConfig signingConfigs.debug
+            if (releaseStore) storeFile file(releaseStore)
+            storeType 'PKCS12'
+            storePassword releasePassword
+            keyAlias 'invest-tracker-release'
+            keyPassword releasePassword
         }
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix '.debug'
+            versionNameSuffix '-debug'
+            manifestPlaceholders["investTrackerLabel"] = "Invest Tracker Debug"
+        }
+        release {
+            signingConfig signingConfigs.release
+        }
+    }
+
+    // Flutter also defines the optional profile variant. Keep it separate
+    // from the installed stable release, just like local debug builds.
+    buildTypes.configureEach {
+        if (name == 'profile') {
+            applicationIdSuffix '.profile'
+            versionNameSuffix '-profile'
+            manifestPlaceholders["investTrackerLabel"] = "Invest Tracker Profile"
+        }
+    }
+}
+
+// This runs for APK and bundle release builds, even if a previous release
+// was already built. Debug/profile/test tasks never need signing secrets.
+tasks.configureEach {
+    if (name == 'preReleaseBuild' || name == 'validateSigningRelease') {
+        doFirst { checkReleaseSigning() }
     }
 }
 

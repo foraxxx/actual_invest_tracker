@@ -3,6 +3,9 @@ import '../design/equal_height_row.dart';
 import '../design/matched_fields.dart';
 import '../widgets/tax_widgets.dart';
 import '../services/currency_service.dart';
+import '../services/closed_positions_service.dart';
+import '../services/portfolio_service.dart';
+import 'closed_positions_screen.dart';
 import '../services/iis_service.dart';
 import 'package:uuid/uuid.dart';
 import '../design/fields.dart';
@@ -46,6 +49,19 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
   AssetType? _type;
   int? _year = DateTime.now().year;
   String _query = '';
+  int? _closedCountVersion;
+  int _closedCount = 0;
+
+  int get _archiveCount {
+    final version = StorageService.dataVersion.value;
+    if (_closedCountVersion != version) {
+      _closedCount = ClosedPositionsService.build(
+        purchases: StorageService.purchases, incomes: const [],
+      ).positions.length;
+      _closedCountVersion = version;
+    }
+    return _closedCount;
+  }
 
   @override
   void initState() {
@@ -192,12 +208,18 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
             const SizedBox(height: 10),
             Expanded(
               child: purchases.isEmpty
-                  ? EmptyState(
-                      icon: Icons.swap_horiz_rounded,
-                      title: StorageService.purchases.isEmpty ? 'Сделок ещё нет' : 'Ничего не найдено',
-                      subtitle: StorageService.purchases.isEmpty
-                          ? 'Нажмите «+ Сделка» внизу. Отчёт брокера можно загрузить в настройках.'
-                          : 'Попробуйте изменить фильтры или поисковый запрос.',
+                  ? ListView(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, kListBottomPadding),
+                      children: [
+                        _archiveEntry(),
+                        EmptyState(
+                          icon: Icons.swap_horiz_rounded,
+                          title: StorageService.purchases.isEmpty ? 'Сделок ещё нет' : 'Ничего не найдено',
+                          subtitle: StorageService.purchases.isEmpty
+                              ? 'Нажмите «+ Сделка» внизу. Отчёт брокера можно загрузить в настройках.'
+                              : 'Попробуйте изменить фильтры или поисковый запрос.',
+                        ),
+                      ],
                     )
                   : _buildList(purchases, taxBreakdown),
             ),
@@ -220,6 +242,16 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
       ),
     );
   }
+
+  Widget _archiveEntry() => ClosedPositionsEntry(count: _archiveCount, onTap: () {
+    // Read the active portfolio at the moment of entry, not from this
+    // page's year/search-filtered list. Scroll with the transactions so
+    // the entry and empty state remain reachable with large fonts.
+    final snapshot = ClosedPositionsService.current();
+    Navigator.of(context).push(AppPageRoute(builder: (_) => ClosedPositionsScreen(
+      archive: snapshot, portfolioName: PortfolioService.active.name,
+    )));
+  });
 
   Widget _filterButton() {
     final active = _activeFilterCount;
@@ -434,7 +466,7 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
       final key = '${p.date.year}-${p.date.month.toString().padLeft(2, '0')}';
       months.putIfAbsent(key, () => []).add(p);
     }
-    final items = <Widget>[];
+    final items = <Widget>[_archiveEntry()];
     var index = 0;
     var first = true;
     for (final e in months.entries) {

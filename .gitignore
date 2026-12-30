@@ -1,0 +1,11 @@
+# Never commit Android signing keys or local signing configuration.
+*.jks
+*.keystore
+*.p12
+*.pfx
+key.properties
+# Local Flutter / Android build output.
+.dart_tool/
+build/
+android/.gradle/
+android/local.properties
